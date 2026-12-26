@@ -1,0 +1,7 @@
+<resources>
+    <string name="category_country_priority">Shteti me përparësi %1$d</string>
+    <string name="category_country_priority_expl">Shfaq fillimisht kategoritë e këtij shteti në TV drejtpërdrejt. Të preferuarat dhe kategoritë e tua mbajnë vendin e tyre.</string>
+    <string name="category_country_priority_more">Zgjidh një shtet tjetër përpara kategorive të mbetura.</string>
+    <string name="valhalla_danish_tv">APP TV DANEZ</string>
+    <string name="valhalla_fork_about">Vazhdim danez i IMD TV, i shpërndarë sipas GPL-3.0.</string>
+</resources>

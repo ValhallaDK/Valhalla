@@ -173,6 +173,7 @@ fun ChannelPageView(
                     SettingsHeading(R.string.set_h_category_list)
                     SwitchRow(stringResource(R.string.set_a_recently_watched), stringResource(R.string.set_a_recently_watched_expl), s.showRecent) { on -> vm.update { it.copy(showRecent = on) } }
                     SwitchRow(stringResource(R.string.set_a_categories_az), stringResource(R.string.set_a_categories_az_expl), s.categoriesAz) { on -> vm.update { it.copy(categoriesAz = on) } }
+                    CategoryCountryPriorityRows(vm, s.categoryCountryPriority)
                     SwitchRow(stringResource(R.string.set_a_rail_other_playlists), stringResource(R.string.set_a_rail_other_playlists_expl), s.railOtherPlaylists) { on -> vm.update { it.copy(railOtherPlaylists = on) } }
                     SwitchRow(stringResource(R.string.set_a_global_groups), stringResource(R.string.set_a_global_groups_expl), s.globalGroups) { on -> vm.update { it.copy(globalGroups = on) } }
                     SwitchRow(stringResource(R.string.set_a_fav_per_playlist), stringResource(R.string.set_a_fav_per_playlist_expl), s.favouritesPerPlaylist) { on -> vm.update { it.copy(favouritesPerPlaylist = on) } }
@@ -199,6 +200,29 @@ fun ChannelPageView(
             ChannelPage.APPEARANCE_APP -> { BackHandler(onBack = onClose); AppearanceAppRows(vm, first, openers, onOpen) }
             ChannelPage.APPEARANCE_LIVE -> { BackHandler(onBack = onClose); AppearanceLiveRows(vm, first) }
             ChannelPage.APPEARANCE_VOD -> { BackHandler(onBack = onClose); AppearanceVodRows(vm, first) }
+        }
+    }
+}
+
+/** Prioritize up to three countries without hiding or modifying any provider category. */
+@Composable
+private fun CategoryCountryPriorityRows(vm: SettingsViewModel, raw: String) {
+    val languages by vm.languages.collectAsState()
+    val locale = androidx.compose.ui.platform.LocalConfiguration.current.locales[0]
+    val priority = org.imdtv.iptvtv.data.repo.parseCategoryCountryPriority(raw)
+    fun label(code: String): String = java.util.Locale("", code).getDisplayCountry(locale).ifBlank { code }
+    val countries = (listOf("DK", "SE", "NO", "FI", "IS", "GB", "DE") + priority +
+        languages.flatMap { it.countries }.mapNotNull { it.country })
+        .filter { it.length == 2 && it.all { c -> c in 'A'..'Z' } }.distinct().sortedBy { label(it) }
+    for (level in 0..minOf(priority.size, 2)) {
+        val current = priority.getOrNull(level).orEmpty()
+        val options = listOf("") + countries.filter { it !in priority.take(level) }
+        ChoiceRow(stringResource(R.string.category_country_priority, level + 1),
+            if (level == 0) stringResource(R.string.category_country_priority_expl) else stringResource(R.string.category_country_priority_more),
+            options, current, { code -> if (code.isEmpty()) stringResource(R.string.set_a_none) else label(code) }) { choice ->
+            val selected = if (choice.isEmpty()) priority.take(level)
+            else (priority.take(level) + choice + priority.drop(level + 1)).distinct().take(3)
+            vm.update { it.copy(categoryCountryPriority = selected.joinToString(",")) }
         }
     }
 }

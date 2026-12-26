@@ -214,7 +214,7 @@ fun SettingsScreen(vm: SettingsViewModel, onAddPlaylist: () -> Unit, onEditPlayl
             Text(stringResource(R.string.set_b_settings), fontSize = 26.sp, fontWeight = FontWeight.SemiBold, color = Color.White,
                 modifier = Modifier.width(292.dp).padding(start = if (glassy) 12.dp else 0.dp))
             Text(stringResource(group.labelRes), fontSize = 20.sp, color = Color.White, modifier = Modifier.weight(1f).padding(start = if (glassy) 16.dp else 0.dp))
-            AppLogo(Modifier.height(26.dp))
+            org.imdtv.iptvtv.ui.ValhallaBrandLockup(logoHeight = 30.dp)
         }
         Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(32.dp)) {
             // Scrolls: Xcube's short frame clipped the last group (About).

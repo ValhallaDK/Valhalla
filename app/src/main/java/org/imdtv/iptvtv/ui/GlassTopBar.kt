@@ -74,7 +74,8 @@ fun GlassTopBar(
             onDrawBehind { drawRect(brush, Offset(-side, -up), Size(size.width + 2 * side, size.height + up + down)) }
         },
     ) {
-        AppLogo(Modifier.align(Alignment.CenterStart).padding(start = 12.dp).height(26.dp))
+        if (premium) ValhallaBrandLockup(Modifier.align(Alignment.CenterStart).padding(start = 12.dp), logoHeight = 28.dp)
+        else AppLogo(Modifier.align(Alignment.CenterStart).padding(start = 12.dp).height(26.dp))
 
         val liquid = LocalGlassBackdrop.current != null
         var focusedTab by remember { mutableStateOf<Tab?>(null) }

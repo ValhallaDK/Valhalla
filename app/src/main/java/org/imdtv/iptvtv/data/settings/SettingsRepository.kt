@@ -155,6 +155,7 @@ class SettingsRepository(private val prefs: DataStore<Preferences>) {
     private val dateFormat = stringPreferencesKey("date_format")
     private val clock12Colon = booleanPreferencesKey("clock_12_colon")
     private val categoriesAz = booleanPreferencesKey("categories_az")
+    private val categoryCountryPriority = stringPreferencesKey("category_country_priority")
     private val wideGuideNames = booleanPreferencesKey("wide_guide_names") // before #223: on reads as X-Large
     private val channelWidth = stringPreferencesKey("channel_width")
     private val multiPip = booleanPreferencesKey("multi_pip")
@@ -311,6 +312,7 @@ class SettingsRepository(private val prefs: DataStore<Preferences>) {
             dateFormat = this[dateFormat]?.let { n -> DateFormat.entries.find { it.name == n } } ?: if (this[dateMonthFirst] == true) DateFormat.MD else d.dateFormat,
             clock12Colon = this[clock12Colon] ?: d.clock12Colon,
             categoriesAz = this[categoriesAz] ?: d.categoriesAz,
+            categoryCountryPriority = this[categoryCountryPriority] ?: d.categoryCountryPriority,
             channelWidth = ChannelWidth.entries.find { it.name == this[channelWidth] } ?: if (this[wideGuideNames] == true) ChannelWidth.XLARGE else d.channelWidth,
             multiPip = this[multiPip] ?: d.multiPip,
             multiFrame = this[multiFrame] ?: d.multiFrame,
@@ -449,6 +451,7 @@ class SettingsRepository(private val prefs: DataStore<Preferences>) {
         this[dateFormat] = s.dateFormat.name
         this[clock12Colon] = s.clock12Colon
         this[categoriesAz] = s.categoriesAz
+        this[categoryCountryPriority] = s.categoryCountryPriority
         this[channelWidth] = s.channelWidth.name
         this[markPlaying] = s.markPlaying
         this[playlistInPlayer] = s.playlistInPlayer; this[playlistInGuide] = s.playlistInGuide; this[railDocked] = s.railDocked; this[autoHideMenu] = s.autoHideMenu; this[railOpenOnFocus] = s.railOpenOnFocus

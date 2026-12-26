@@ -2,10 +2,13 @@ package org.imdtv.iptvtv.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -42,6 +45,7 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -120,18 +124,39 @@ internal fun Heading(title: String, text: String) {
 fun WelcomeScreen(phoneForm: @Composable (Modifier) -> Unit, onRemote: () -> Unit, onRestore: () -> Unit, onFollow: () -> Unit) {
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { withFrameNanos { }; runCatching { first.requestFocus() } }
-    Row(Modifier.fillMaxSize().padding(horizontal = 72.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(56.dp)) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            AppLogo(Modifier.height(32.dp))
-            Text(stringResource(R.string.pl_welcome), style = MaterialTheme.typography.headlineLarge, color = Color.White)
-            Text(stringResource(R.string.pl_welcome_expl), fontSize = 16.sp, color = LocalTheme.current.colors.muted)
-            Column(Modifier.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                PillButton(stringResource(R.string.pl_enter_remote), Modifier.focusRequester(first), onRemote)
-                PillButton(stringResource(R.string.pl_restore_backup), onClick = onRestore)
-                PillButton(stringResource(R.string.pl_sync_follower), onClick = onFollow)
+    BoxWithConstraints(Modifier.fillMaxSize().background(
+        Brush.linearGradient(listOf(Color(0xFF121416), Color(0xFF25201B), Color(0xFF382D21))))) {
+        val wide = maxWidth >= 720.dp
+        val short = maxHeight < 440.dp
+        val formWidth = if (maxWidth < 960.dp) 240.dp else 280.dp
+        val intro: @Composable (Modifier) -> Unit = { modifier ->
+            Column(modifier, verticalArrangement = Arrangement.spacedBy(if (short) 9.dp else 13.dp)) {
+                AppLogo(Modifier.height(if (short) 40.dp else 52.dp), onLight = false)
+                DanishIdentity(color = Color(0xFFEACD94))
+                Text(stringResource(R.string.pl_welcome), style = MaterialTheme.typography.headlineLarge, color = Color.White)
+                Text(stringResource(R.string.pl_welcome_expl), fontSize = 16.sp, color = Color(0xFFE3D9C8))
+                Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                    PillButton(stringResource(R.string.pl_enter_remote), Modifier.focusRequester(first), onRemote)
+                    PillButton(stringResource(R.string.pl_restore_backup), onClick = onRestore)
+                    PillButton(stringResource(R.string.pl_sync_follower), onClick = onFollow)
+                }
             }
         }
-        phoneForm(Modifier.width(280.dp))
+        if (wide) {
+            Row(Modifier.fillMaxSize().padding(horizontal = if (maxWidth < 960.dp) 40.dp else 64.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(if (maxWidth < 960.dp) 28.dp else 48.dp)) {
+                intro(Modifier.weight(1f))
+                phoneForm(Modifier.width(formWidth))
+            }
+        } else {
+            // Portrait devices and unusually small displays keep every action and the QR reachable.
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                intro(Modifier.fillMaxWidth())
+                phoneForm(Modifier.widthIn(max = 280.dp).fillMaxWidth())
+            }
+        }
     }
 }
 

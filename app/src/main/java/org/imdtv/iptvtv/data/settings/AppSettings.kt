@@ -268,6 +268,8 @@ data class AppSettings(
     val clock12Colon: Boolean = false,
     /** #136: the guide's playlist categories in A–Z order instead of the playlist's (or the hand-moved) order. */
     val categoriesAz: Boolean = false,
+    /** ISO country codes in the chosen live category priority order (empty keeps the existing order). */
+    val categoryCountryPriority: String = "",
     /** Channel rows the Celestial/Liquid Glass guide shows: one of [guideRowChoices] for the header size. */
     val guideRows: Int = 5,
     /** Channel names and programme titles may wrap onto 2 lines in the guide grid. */

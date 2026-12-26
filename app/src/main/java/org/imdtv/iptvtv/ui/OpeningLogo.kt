@@ -9,6 +9,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
@@ -26,6 +28,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import org.imdtv.iptvtv.R
+import androidx.compose.ui.unit.dp
 
 /** The logo's animation when the app opens from cold. A key or a tap skips it. */
 class Opening(play: Boolean) {
@@ -74,12 +77,15 @@ private fun OpeningLogo(opening: Opening) {
     }
     Box(Modifier.fillMaxSize().graphicsLayer { alpha = fade.value }
         .background(Brush.linearGradient(listOf(Color(0xFF101214), Color(0xFF201B18), Color(0xFF393027))))) {
-        Image(painterResource(R.drawable.valhalla_wordmark), contentDescription = stringResource(R.string.app_name),
-            modifier = Modifier.align(Alignment.Center).fillMaxWidth(.42f).graphicsLayer {
-                val frame = openingFrame(ms.value)
-                alpha = frame.opacity
-                scaleX = frame.scale
-                scaleY = frame.scale
-            })
+        Column(Modifier.align(Alignment.Center).fillMaxWidth(.56f).graphicsLayer {
+            val frame = openingFrame(ms.value)
+            alpha = frame.opacity
+            scaleX = frame.scale
+            scaleY = frame.scale
+        }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Image(painterResource(R.drawable.valhalla_wordmark), contentDescription = stringResource(R.string.app_name),
+                modifier = Modifier.fillMaxWidth())
+            DanishIdentity(color = Color(0xFFEACD94))
+        }
     }
 }

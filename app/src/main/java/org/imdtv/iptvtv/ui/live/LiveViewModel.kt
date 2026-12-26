@@ -112,9 +112,10 @@ class LiveViewModel(app: Application) : AndroidViewModel(app) {
     private val autoGenres: kotlinx.coroutines.flow.Flow<List<RailItem>?> = combine(providerId, c.settings.settings.map { it.autoGuideCountry.takeIf { _ -> it.autoGuide } }.distinctUntilChanged(), ::Pair)
         .flatMapLatest { (p, country) -> if (country == null) flowOf(null) else railRepo.autoGuide(p, country) }
 
-    val rail: StateFlow<List<RailItem>?> = combine(globalGroupsOf(providerId).flatMapLatest { (p, g) -> railRepo.rail(p, g) }, autoGenres, c.settings.settings.map { listOf(it.showRecent, it.catchUpOn, it.categoriesAz, it.genreGroups, it.showCatchUpCategory || it.theme == org.imdtv.iptvtv.data.settings.ThemeId.CELESTIAL_Q) }.distinctUntilChanged()) { r, auto, (recent, catchUp, az, genres, catchUpEntry) ->
+    val rail: StateFlow<List<RailItem>?> = combine(globalGroupsOf(providerId).flatMapLatest { (p, g) -> railRepo.rail(p, g) }, autoGenres, c.settings.settings.map { listOf(it.showRecent, it.catchUpOn, it.categoriesAz, it.genreGroups, it.showCatchUpCategory || it.theme == org.imdtv.iptvtv.data.settings.ThemeId.CELESTIAL_Q) to it.categoryCountryPriority }.distinctUntilChanged()) { r, auto, (flags, countryPriority) ->
+        val (recent, catchUp, az, genres, catchUpEntry) = flags
         r.filter { (recent || it.entry != RailEntry.Recent) && (catchUp && catchUpEntry || it.entry != RailEntry.CatchUp) }
-            .let { if (az) org.imdtv.iptvtv.data.repo.providerCategoriesAz(it) else it }
+            .let { org.imdtv.iptvtv.data.repo.providerCategoriesOrdered(it, countryPriority, az) }
             .let { if (auto != null) org.imdtv.iptvtv.data.repo.withAutoGenres(it, auto) else if (genres) org.imdtv.iptvtv.data.repo.withGenres(it) else it }
     }
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
@@ -125,8 +126,8 @@ class LiveViewModel(app: Application) : AndroidViewModel(app) {
     val hasChannels: StateFlow<Boolean> = providerId.flatMapLatest { c.db.channelDao().anyIn(it) }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
     /** The rail's sections for the other playlists (Live on), and which are opened (this session only). */
     val otherPlaylists: StateFlow<List<org.imdtv.iptvtv.data.repo.OtherPlaylist>> =
-        combine(org.imdtv.iptvtv.data.repo.otherPlaylists(c.db, c.providerRepository.activeProviderId, flowOf(Kind.LIVE), c.settings.settings.map { it.playlistOrder }.distinctUntilChanged()), c.settings.settings.map { it.categoriesAz }.distinctUntilChanged()) { o, az ->
-            if (az) o.map { p -> p.copy(categories = p.categories.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.first.name })) } else o
+        combine(org.imdtv.iptvtv.data.repo.otherPlaylists(c.db, c.providerRepository.activeProviderId, flowOf(Kind.LIVE), c.settings.settings.map { it.playlistOrder }.distinctUntilChanged()), c.settings.settings.map { it.categoriesAz to it.categoryCountryPriority }.distinctUntilChanged()) { o, (az, countryPriority) ->
+            o.map { p -> p.copy(categories = org.imdtv.iptvtv.data.repo.sortLiveCategories(p.categories, countryPriority, az) { it.first }) }
         }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList()) // only while a rail shows: counts re-run on every sync write
     val expandedPlaylists = MutableStateFlow<Set<Long>>(emptySet())

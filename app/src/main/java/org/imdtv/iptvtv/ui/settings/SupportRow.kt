@@ -64,16 +64,18 @@ const val FORK_ISSUES_URL = "https://github.com/ValhallaDK/Valhalla/issues"
 /** Settings › About: version, website, source, licence, contact, and the quiet Support IMD TV entry. */
 @Composable
 fun AboutRows(first: Modifier) {
-    // Support IMD TV first (user, 15 Dec).
-    SettingsHeading(R.string.set_h_support, top = false)
-    QrRow(stringResource(R.string.set_b_support), stringResource(R.string.set_b_support_expl), null, R.drawable.support_qr, SUPPORT_LABEL, first)
-    SettingsHeading(R.string.app_name)
-    VersionRow(Modifier)
+    SettingsHeading(R.string.app_name, top = false)
+    org.imdtv.iptvtv.ui.DanishIdentity(Modifier.padding(bottom = 4.dp))
+    Text(stringResource(R.string.valhalla_fork_about), fontSize = 13.sp, color = org.imdtv.iptvtv.ui.theme.LocalTheme.current.colors.muted,
+        modifier = Modifier.padding(bottom = 10.dp))
+    VersionRow(first)
     QrRow(stringResource(R.string.set_b_website), stringResource(R.string.set_b_website_expl), WEBSITE_LABEL, R.drawable.website_qr, WEBSITE_LABEL)
     QrRow(stringResource(R.string.set_b_source), stringResource(R.string.set_b_source_expl), SITE_LABEL, null, SITE_LABEL)
     SettingRow(stringResource(R.string.set_b_licence), stringResource(R.string.set_b_licence_expl), "GPL-3.0") {}
     SettingRow(stringResource(R.string.set_b_contact), stringResource(R.string.set_b_contact_expl), FORK_ISSUES_URL) {}
     SendLogsRow()
+    SettingsHeading(R.string.set_h_support)
+    QrRow(stringResource(R.string.set_b_support), stringResource(R.string.set_b_support_expl), null, R.drawable.support_qr, SUPPORT_LABEL)
 }
 
 /** Version: OK opens the update prompt when there is one, else checks GitHub now. */

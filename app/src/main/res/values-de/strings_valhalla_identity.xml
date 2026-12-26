@@ -1,0 +1,7 @@
+<resources>
+    <string name="category_country_priority">Prioritätsland %1$d</string>
+    <string name="category_country_priority_expl">Kategorien dieses Landes zuerst im Live-TV anzeigen. Favoriten und eigene Kategorien behalten ihre Position.</string>
+    <string name="category_country_priority_more">Wähle ein weiteres Land vor den übrigen Kategorien.</string>
+    <string name="valhalla_danish_tv">DÄNISCHE TV-APP</string>
+    <string name="valhalla_fork_about">Dänische Weiterentwicklung von IMD TV unter GPL-3.0.</string>
+</resources>

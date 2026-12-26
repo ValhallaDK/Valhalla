@@ -1,0 +1,7 @@
+<resources>
+    <string name="category_country_priority">Prioriteitsland %1$d</string>
+    <string name="category_country_priority_expl">Toon categorieën van dit land bovenaan bij live-tv. Favorieten en eigen categorieën blijven op hun plek.</string>
+    <string name="category_country_priority_more">Kies nog een land vóór de overige categorieën.</string>
+    <string name="valhalla_danish_tv">DEENSE TV-APP</string>
+    <string name="valhalla_fork_about">Deense doorontwikkeling van IMD TV onder GPL-3.0.</string>
+</resources>

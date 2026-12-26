@@ -1,0 +1,7 @@
+<resources>
+    <string name="category_country_priority">Χώρα προτεραιότητας %1$d</string>
+    <string name="category_country_priority_expl">Εμφάνισε πρώτα τις κατηγορίες αυτής της χώρας στη ζωντανή TV. Τα αγαπημένα και οι δικές σου κατηγορίες μένουν στη θέση τους.</string>
+    <string name="category_country_priority_more">Επίλεξε άλλη χώρα πριν από τις υπόλοιπες κατηγορίες.</string>
+    <string name="valhalla_danish_tv">ΔΑΝΕΖΙΚΗ TV</string>
+    <string name="valhalla_fork_about">Δανέζικη εξέλιξη του IMD TV, με άδεια GPL-3.0.</string>
+</resources>

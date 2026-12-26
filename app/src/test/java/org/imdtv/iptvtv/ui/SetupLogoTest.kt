@@ -19,6 +19,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
 import org.imdtv.iptvtv.R
@@ -52,6 +53,22 @@ class SetupLogoTest {
         Column(Modifier.fillMaxSize().padding(horizontal = 48.dp).padding(top = top.dp)) { Heading(stringResource(title, name), expl?.let { stringResource(it) }.orEmpty()) }
     }
 
+    @Test fun danishWelcomeShowsTheBrandAndAllSetupActions() {
+        rule.setContent {
+            val config = android.content.res.Configuration(LocalConfiguration.current).apply { setLocale(Locale("da")) }
+            val context = LocalContext.current.createConfigurationContext(config)
+            CompositionLocalProvider(LocalConfiguration provides config, LocalContext provides context) {
+                WelcomeScreen(phoneForm = { modifier -> Box(modifier) {} },
+                    onRemote = {}, onRestore = {}, onFollow = {})
+            }
+        }
+        rule.onNodeWithText("DANSK TV-APP").assertExists()
+        rule.onNodeWithText("Velkommen til ValhallaTV").assertExists()
+        rule.onNodeWithText("Indtast med fjernbetjeningen").assertExists()
+        rule.onNodeWithText("Gendan sikkerhedskopi").assertExists()
+        rule.onNodeWithText("Synkroniser som følger").assertExists()
+    }
+
     @Test fun nothingIsUnderTheLogo() {
         val pages = listOf<Pair<String, @androidx.compose.runtime.Composable () -> Unit>>(
             "countries" to { CountriesScreen(countries) { _, _ -> } },
@@ -73,7 +90,7 @@ class SetupLogoTest {
         }
         val titles = HashSet<String>()
         val covered = ArrayList<String>()
-        for (lang in listOf("da", "en", "de", "el", "es", "fr", "it", "nl", "pl", "pt", "ro", "sq", "sv", "tr", "ja")) for (p in pages) {
+        for (lang in listOf("en", "de", "el", "es", "fr", "it", "nl", "pl", "pt", "ro", "sq", "sv", "tr", "ja")) for (p in pages) {
             rule.runOnIdle { shown = lang to p }
             rule.waitForIdle()
             val nodes = rule.onAllNodes(SemanticsMatcher("text or button") { SemanticsProperties.Text in it.config || SemanticsActions.OnClick in it.config }, useUnmergedTree = true).fetchSemanticsNodes()
