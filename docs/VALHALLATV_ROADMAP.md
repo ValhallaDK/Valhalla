@@ -1,0 +1,38 @@
+# ValhallaTV development roadmap
+
+## Principles
+
+- Retain all original functionality, providers, integrations, accessibility and existing themes.
+- Original author attribution, LICENSE and NOTICE stay intact. Upstream is never modified.
+- Work in topic branches and review through pull requests; run unit tests, assemble an APK and smoke-test actual TV hardware before merging or releasing.
+
+## Phase 1 — Identity and release foundation
+
+- Independent app ID: `dk.valhallatv.app`; retain upstream Kotlin namespace for easier merges.
+- Brand name: ValhallaTV; original dark bronze/gold V mark for the launcher and Android TV banner.
+- Update endpoint: this fork's GitHub Releases, asset `valhallatv.apk`. Verify APK package ID and keep one dedicated release signing key outside Git.
+- Keep upstream credits and support donation links; ValhallaTV issues go to this fork. Review diagnostic logs for private data before sharing.
+- Keep the upstream version baseline (1.3.1 / 28) for this development branch; choose a new version before the first release.
+
+## Phase 2 — Two premium themes
+
+- **Nordic / Valhalla:** dark charcoal, bronze and gold, restrained Nordic-inspired geometry, strong D-pad focus contrast.
+- **Signature / Modern:** near-black graphite, champagne and cool slate, clean typography and minimal visual noise.
+- Both user-selectable; all nine existing theme choices and their saved per-theme settings remain available.
+- Ensure all screens remain reachable: home, guide, player, movies, series, settings, recordings, multi-watch, sports, accessibility and remote control.
+
+## Phase 3 — Direct Google Drive recordings
+
+- Optional Google authorization, preferably limited app-created-file access (drive.file) where officially supported. No Google account needed to use ordinary playback or local recording.
+- Add an explicit recording destination, separate from timeshift destinations. Existing internal, USB, SMB and Dispatcharr server recording paths remain intact.
+- Default Drive folder: **ValhallaTV Recordings**. Resolve and persist its actual Drive folder ID, not just its name.
+- Use Drive resumable upload sessions during a live recording, rather than waiting until a complete local recording exists. Use a bounded buffer or bounded spool for interruptions, and surface resumable/progress/failure state.
+- Handle access-token expiry, disconnection, quota exhaustion, cancellation, restarts, retry/backoff, upload-session expiry, filename conflicts and cleanup. Never claim a recording succeeded before Drive confirms completion. No credentials in logs, backups or source control.
+- Design Drive recording playback, listing, metadata, deletion and recovery with stable Drive file IDs; test catch-up resume and scheduled recordings separately. Do not silently substitute local recording if Drive fails.
+- Validate API/OAuth client setup and policies against current Google documentation before implementation; test account connection and a real long-running TV recording with network interruptions. Cloud recording is not enabled or implemented by this bootstrap.
+
+## Phase 4 — Regression and release
+
+- Build and run existing automated tests plus new identity, theme, recording, and failure-path tests.
+- Test on a real Android TV / Google TV device and Fire TV where practical: D-pad/focus, playlists, live EPG, catch-up/timeshift, subtitles/audio, VOD, media servers, sports/multiview, scheduling, backup/restore/sync, recordings and settings.
+- Verify side-by-side installation, independent update path, and stable dedicated signing. Sign and publish only a verified ValhallaTV APK and its corresponding source.

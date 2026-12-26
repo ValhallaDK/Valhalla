@@ -1,3 +1,13 @@
+# ValhallaTV
+
+ValhallaTV is an independent Android TV player based on [IMD TV](https://github.com/majorleeevil/imd-tv), originally created by Jonathan Whittall. This fork retains the GPL-3.0 licence, original notices and existing functionality.
+
+**Development preview:** no ValhallaTV release APK is available yet. Follow [this repository's releases](https://github.com/ValhallaDK/Valhalla/releases) and [development roadmap](docs/VALHALLATV_ROADMAP.md). The app has an independent Android application ID (`dk.valhallatv.app`), so the intention is to install it alongside upstream IMD TV without replacing it. This must be confirmed on-device.
+
+The original project's documentation is retained below for reference. Its download links, website, screenshots, support contacts, and donation links belong to **upstream IMD TV**, not a ValhallaTV release.
+
+---
+
 <p align="center">
 <a href="https://imd-tv.com"><picture><source media="(prefers-color-scheme: dark)" srcset="art/logo.svg"><img src="art/logo_on_light.svg" width="300" alt="IMD TV logo"></picture></a>
 </p>

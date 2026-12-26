@@ -56,9 +56,10 @@ const val SUPPORT_URL = "https://ko-fi.com/majorleeevil"
 const val SUPPORT_LABEL = "ko-fi.com/majorleeevil"
 const val WEBSITE_LABEL = "imd-tv.com"
 const val WEBSITE_URL = "https://$WEBSITE_LABEL/"
-const val SITE_LABEL = "majorleeevil.github.io/imd-tv"
+const val SITE_LABEL = "github.com/ValhallaDK/Valhalla"
 const val SITE_URL = "https://$SITE_LABEL/"
-const val CONTACT_EMAIL = "support@imd-tv.com"
+const val CONTACT_EMAIL = "support@imd-tv.com" // Original upstream project only.
+const val FORK_ISSUES_URL = "https://github.com/ValhallaDK/Valhalla/issues"
 
 /** Settings › About: version, website, source, licence, contact, and the quiet Support IMD TV entry. */
 @Composable
@@ -69,9 +70,9 @@ fun AboutRows(first: Modifier) {
     SettingsHeading(R.string.app_name)
     VersionRow(Modifier)
     QrRow(stringResource(R.string.set_b_website), stringResource(R.string.set_b_website_expl), WEBSITE_LABEL, R.drawable.website_qr, WEBSITE_LABEL)
-    QrRow(stringResource(R.string.set_b_source), stringResource(R.string.set_b_source_expl), SITE_LABEL, R.drawable.site_qr, SITE_LABEL)
+    QrRow(stringResource(R.string.set_b_source), stringResource(R.string.set_b_source_expl), SITE_LABEL, null, SITE_LABEL)
     SettingRow(stringResource(R.string.set_b_licence), stringResource(R.string.set_b_licence_expl), "GPL-3.0") {}
-    SettingRow(stringResource(R.string.set_b_contact), stringResource(R.string.set_b_contact_expl), CONTACT_EMAIL) {}
+    SettingRow(stringResource(R.string.set_b_contact), stringResource(R.string.set_b_contact_expl), FORK_ISSUES_URL) {}
     SendLogsRow()
 }
 
@@ -100,13 +101,14 @@ private fun VersionRow(first: Modifier) {
 
 /** A row whose OK shows a QR code for [label] (a TV has no browser) with the address written out. Never prompts. */
 @Composable
-private fun QrRow(title: String, explanation: String, value: String?, qr: Int, label: String, modifier: Modifier = Modifier) {
+private fun QrRow(title: String, explanation: String, value: String?, qr: Int?, label: String, modifier: Modifier = Modifier) {
     var open by remember { mutableStateOf(false) }
     SettingRow(title, explanation, value, modifier) { open = true }
     if (open) MenuFrame(title, onDismiss = { open = false }) { first ->
         Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
             // The QR is drawn at 1 px per module: scale without smoothing or phones can't read it.
-            Image(ImageBitmap.imageResource(qr), contentDescription = stringResource(R.string.set_b_qr_for, label), filterQuality = FilterQuality.None,
+            val bitmap = if (qr != null) ImageBitmap.imageResource(qr) else remember(label) { qrImage("https://$label") }
+            Image(bitmap, contentDescription = stringResource(R.string.set_b_qr_for, label), filterQuality = FilterQuality.None,
                 modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Color.White).padding(12.dp).size(200.dp))
         }
         Text(stringResource(R.string.set_b_scan_visit, label), fontSize = 15.sp, color = Color.White, textAlign = TextAlign.Center,
@@ -207,7 +209,7 @@ fun SendLogsPage(extraSecrets: List<String> = emptyList(), onClose: () -> Unit) 
                 val c = app.container
                 val providers = c.db.providerDao().all()
                 val (prev, cur) = LogCollector.read(ctx)
-                val header = "IMD TV ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})\n${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}\n" +
+                val header = "ValhallaTV ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})\n${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}\n" +
                     // Guide layout reports (multi-line names, email 11 Dec) depend on these.
                     ctx.resources.configuration.let { "Screen: ${it.screenWidthDp}x${it.screenHeightDp} dp, ${it.densityDpi} dpi, font ${it.fontScale}\n" } +
                     "Theme: ${c.settings.settings.first().theme}\nPlaylists: ${providers.size} ${providers.map { it.type }}\n" +
@@ -233,7 +235,7 @@ fun SendLogsPage(extraSecrets: List<String> = emptyList(), onClose: () -> Unit) 
                 modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Color.White).padding(12.dp).size(200.dp))
         }
         Text(when {
-            img != null -> stringResource(R.string.set_b_log_ready, server?.url ?: "", CONTACT_EMAIL)
+            img != null -> stringResource(R.string.set_b_fork_log_ready, server?.url ?: "", FORK_ISSUES_URL)
             failed -> stringResource(R.string.set_b_log_no_net)
             else -> stringResource(R.string.set_b_log_preparing)
         }, fontSize = 15.sp, color = Color.White, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp))

@@ -11,7 +11,7 @@ class SupportRowTest {
     }
 
     @Test fun siteLabelIsTheSiteUrlWithoutSchemeOrSlash() {
-        assertEquals("majorleeevil.github.io/imd-tv", SITE_LABEL)
+        assertEquals("github.com/ValhallaDK/Valhalla", SITE_LABEL)
         assertEquals("https://$SITE_LABEL/", SITE_URL)
     }
 

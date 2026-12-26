@@ -16,7 +16,8 @@ android {
     packaging { resources.excludes += "META-INF/versions/9/OSGI-INF/MANIFEST.MF" }
 
     defaultConfig {
-        applicationId = "org.imdtv.iptvtv"
+        // Keep the upstream Kotlin namespace so future changes are easy to merge.
+        applicationId = "dk.valhallatv.app"
         // 25: Fire Stick 4K 1st gen (Fire OS 6 = Android 7.1) said "problem parsing the package" at 26 (#30).
         minSdk = 25
         targetSdk = 35
