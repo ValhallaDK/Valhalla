@@ -9,6 +9,7 @@ import org.imdtv.iptvtv.ui.theme.LocalGlassBackdrop
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import org.imdtv.iptvtv.ui.theme.LocalTheme
+import org.imdtv.iptvtv.ui.theme.drawPremiumDetails
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -59,7 +60,8 @@ fun LiveGuideScreen(vm: LiveViewModel, nav: @Composable () -> Unit, onFullScreen
     val shift = org.imdtv.iptvtv.data.settings.headerShiftDp(settings.headerSize).dp
 
     var screen by remember { mutableStateOf(Size.Zero) }
-    val colors = LocalTheme.current.colors // read here so a theme change re-rasterises the cached background
+    val theme = LocalTheme.current
+    val colors = theme.colors // read here so a theme change re-rasterises the cached background
     val backdrop = LocalGlassBackdrop.current // Liquid Glass: same layout, glass panels over its backdrop
     val inset = if (backdrop != null) 12.dp else 0.dp
     // Liquid's fixed hero panel ends at 312dp - shift (plus its 6dp shadow): the "◀ category" line sits below that.
@@ -74,7 +76,7 @@ fun LiveGuideScreen(vm: LiveViewModel, nav: @Composable () -> Unit, onFullScreen
     Box(Modifier.fillMaxSize().onSizeChanged { screen = Size(it.width.toFloat(), it.height.toFloat()) }.drawWithCache {
         // The Chromecast GPU is the bottleneck: rasterise the full-screen gradients once, then just blit them.
         val img = backdrop?.sharp ?: backgroundBitmap(colors, this, size, Offset.Zero, size)
-        onDrawBehind { drawImage(img) }
+        onDrawBehind { drawImage(img); drawPremiumDetails(theme) }
     }) {
         Preview(vm, visible = state.previewing, screen = screen,
             edge = if (boxed) PreviewEdge.RIM else PreviewEdge.FADE, // rounded like the rest of the glass themes
@@ -120,7 +122,9 @@ fun LiveGuideScreen(vm: LiveViewModel, nav: @Composable () -> Unit, onFullScreen
 
         // Glass and Liquid: the grid runs off the right edge and stops 12dp above the bottom, so the last row's border shows; GuideGrid splits it into 5–9 whole rows.
         // #187: docked, the list takes ~290dp, so a 1½-hour window (scrolling an hour on) keeps the highlighted programme on screen.
-        val grid = (if (backdrop != null) LIQUID_GRID else GLASS_GRID).copy(gap = if (rows > 5) 2.dp else 4.dp).let { if (docked) it.copy(windowMin = 90) else it }
+        val grid = (if (backdrop != null) LIQUID_GRID else GLASS_GRID)
+            .let { if (theme.id.isPremium) it.copy(focusedProgramme = colors.focus, focusedProgrammeText = colors.onFocus) else it }
+            .copy(gap = if (rows > 5) 2.dp else 4.dp).let { if (docked) it.copy(windowMin = 90) else it }
         GuideGrid(vm, state, grid, onFullScreen, onLeftAtStart = { state.railOpen = true }, rows = rows,
             modifier = Modifier.backOpensRail(vm, state).padding(start = gridStart, top = gridTop, bottom = 12.dp).fillMaxSize().glass(blur = false).padding(inset)) // no backdrop patch on the grid: the performance gate (ledger)
         if (docked) CategoryRail(vm, state, menuFocus, Modifier.padding(start = 24.dp, top = gridTop - 18.dp, bottom = 12.dp), docked = true)

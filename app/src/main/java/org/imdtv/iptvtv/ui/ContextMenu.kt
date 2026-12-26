@@ -120,7 +120,7 @@ internal fun MenuFrame(title: String, onDismiss: () -> Unit, /** Beside the list
         if (side == null) body()
         else androidx.compose.foundation.layout.Row(verticalAlignment = Alignment.CenterVertically) { body(); androidx.compose.foundation.layout.Spacer(Modifier.width(20.dp)); side() }
     }
-    val glass = LocalTheme.current.id.let { it in setOf(org.imdtv.iptvtv.data.settings.ThemeId.CELESTIAL_GLASS, org.imdtv.iptvtv.data.settings.ThemeId.LIQUID_GLASS, org.imdtv.iptvtv.data.settings.ThemeId.CELESTIAL_Q) }
+    val glass = LocalTheme.current.id.let { it.usesModernGuide || it == org.imdtv.iptvtv.data.settings.ThemeId.CELESTIAL_Q }
     if (glass) SidePanel(onDismiss, side, okGuard = { e ->
         if (armed || e.key !in OK_KEYS) false
         else if (e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0) { armed = true; false } else true
@@ -150,7 +150,7 @@ private fun SidePanel(onDismiss: () -> Unit, side: (@Composable () -> Unit)?, ok
                 if (side != null) androidx.compose.foundation.layout.Box(Modifier.padding(end = 24.dp)) { side() }
             }
             Column(Modifier.layout { m, c -> val pl = m.measure(c); layout(pl.width, pl.height) { pl.place((pl.width * slide.value).toInt(), 0) } }
-                .onPreviewKeyEvent(okGuard).width(460.dp).fillMaxHeight().background(Color(0xF7101A3A))
+                .onPreviewKeyEvent(okGuard).width(460.dp).fillMaxHeight().background(LocalTheme.current.let { if (it.id.isPremium) it.colors.panel else Color(0xF7101A3A) })
                 .padding(horizontal = 28.dp, vertical = 36.dp), content = body)
         }
     }

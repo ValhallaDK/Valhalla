@@ -100,7 +100,15 @@ internal fun boxBlur(img: ImageBitmap, radius: Int, passes: Int) {
 /** The theme's page background: the Liquid Glass backdrop when there is one, else [fallback]. */
 fun Modifier.themeBackground(fallback: Color): Modifier = composed {
     val backdrop = LocalGlassBackdrop.current
-    if (backdrop == null) background(fallback) else drawBehind { drawImage(backdrop.sharp) }
+    val theme = LocalTheme.current
+    when {
+        backdrop != null -> drawBehind { drawImage(backdrop.sharp) }
+        theme.id.isPremium -> drawWithCache {
+            val brush = Brush.linearGradient(theme.colors.bg)
+            onDrawBehind { drawRect(brush); drawPremiumDetails(theme) }
+        }
+        else -> background(fallback)
+    }
 }
 
 private val EDGE = Brush.linearGradient(listOf(Color(0xB3FFFFFF), Color(0x26FFFFFF)))

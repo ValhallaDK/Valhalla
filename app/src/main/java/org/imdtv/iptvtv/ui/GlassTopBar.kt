@@ -1,6 +1,7 @@
 package org.imdtv.iptvtv.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -57,6 +58,12 @@ fun GlassTopBar(
     showClock: Boolean, showDate: Boolean, pingMs: Int?, tabs: List<Tab>, names: Map<String, String>,
     style: TopMenuStyle, dim: TopMenuDim, openOnHighlight: Boolean, playlist: String?, onHighlightOpen: (Tab) -> Unit = onSelect,
 ) {
+    val theme = LocalTheme.current
+    val premium = theme.id.isPremium
+    val colors = theme.colors
+    val nordic = theme.id == org.imdtv.iptvtv.data.settings.ThemeId.VALHALLA_NORDIC
+    val barShape = RoundedCornerShape(if (nordic) 9.dp else 22.dp)
+    val tabShape = RoundedCornerShape(if (nordic) 6.dp else 15.dp)
     val shade = if (dim == TopMenuDim.STRONG) .6f else .35f
     Box(
         modifier.fillMaxWidth().drawWithCache {
@@ -80,7 +87,8 @@ fun GlassTopBar(
         }
         Row(
             Modifier.align(Alignment.Center).onFocusChanged { if (!it.hasFocus) focusedTab = null }.focusProperties { enter = { selectedFocus ?: FocusRequester.Default } }.focusGroup()
-                .then(if (liquid) Modifier.glass(RoundedCornerShape(22.dp)) else Modifier.background(Color(0x1AFFFFFF), RoundedCornerShape(22.dp)))
+                .then(if (liquid) Modifier.glass(RoundedCornerShape(22.dp)) else if (premium) Modifier.background(colors.panel, barShape).border(1.dp, colors.accent.copy(alpha = .45f), barShape)
+                    else Modifier.background(Color(0x1AFFFFFF), RoundedCornerShape(22.dp)))
                 .padding(5.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -88,12 +96,12 @@ fun GlassTopBar(
             tabs.forEach { t ->
                 FocusBox(onClick = { onSelect(t) }, onFocused = { focusedTab = t },
                     modifier = (if (t == selected && selectedFocus != null) Modifier.focusRequester(selectedFocus) else Modifier)) { f ->
-                    val fg = when { f -> Color.Black; t == selected -> Color.White; else -> LocalTheme.current.colors.muted }
+                    val fg = when { f -> if (premium) colors.onFocus else Color.Black; t == selected -> if (premium) colors.text else Color.White; else -> colors.muted }
                     val name = names[t.name] ?: stringResource(t.labelRes)
                     val iconOnly = style == TopMenuStyle.ICON || (style == TopMenuStyle.ICON_NAME && (t == Tab.SEARCH || t == Tab.SETTINGS))
                     Row(
-                        Modifier.clip(RoundedCornerShape(15.dp))
-                            .background(when { f -> Color.White; t == selected -> Color(0x1FFFFFFF); else -> Color.Transparent })
+                        Modifier.clip(tabShape)
+                            .background(when { f -> if (premium) colors.focus else Color.White; t == selected -> if (premium) colors.cell else Color(0x1FFFFFFF); else -> Color.Transparent })
                             .padding(horizontal = if (iconOnly) 9.dp else 13.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {

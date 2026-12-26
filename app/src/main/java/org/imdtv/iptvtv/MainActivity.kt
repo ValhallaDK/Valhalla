@@ -274,7 +274,7 @@ class MainActivity : ComponentActivity() {
                     navScope.launch { repeat(8) { androidx.compose.runtime.withFrameNanos { }; runCatching { menuFocus.requestFocus() } } }
                     Unit
                 }
-                val glassBar = settings.theme == ThemeId.CELESTIAL_GLASS || settings.theme == ThemeId.LIQUID_GLASS
+                val glassBar = settings.theme.usesModernGuide
                 val playlistNames by live.playlistNames.collectAsState()
                 val nav = @androidx.compose.runtime.Composable {
                     if (glassBar) org.imdtv.iptvtv.ui.GlassTopBar(tab, onSelect = selectTab,
@@ -484,7 +484,7 @@ class MainActivity : ComponentActivity() {
                                 })
                             },
                             // Plus, Retro and Gamestation show their categories with the guide already.
-                            onCategories = { if (themeId in listOf(ThemeId.CELESTIAL_GLASS, ThemeId.LIQUID_GLASS, ThemeId.XCUBE_180, ThemeId.TELETEXT, ThemeId.TV_FRIEND, ThemeId.CELESTIAL_Q)) live.openRail = true
+                            onCategories = { if (themeId.usesModernGuide || themeId in listOf(ThemeId.XCUBE_180, ThemeId.TELETEXT, ThemeId.TV_FRIEND, ThemeId.CELESTIAL_Q)) live.openRail = true
                                 if (themeId == ThemeId.CELESTIAL_Q) live.qHome = false; app.back() },
                             onSettings = { app.openSettings(org.imdtv.iptvtv.ui.settings.SettingsGroup.PLAYLISTS) },
                             // Movies and series, every theme: the title's year, genre, rating and playlist over the controls (from the details page it was played from).

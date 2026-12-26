@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="theme_valhalla_nordic" translatable="false">Valhalla Nordic</string>
+    <string name="theme_valhalla_signature" translatable="false">Valhalla Signature</string>
+    <string name="theme_valhalla_nordic_desc">Warm charcoal, bronze and gold with subtle Nordic geometry. A bold, readable TV guide and full Home page.</string>
+    <string name="theme_valhalla_signature_desc">Sleek graphite, slate and champagne with a clean interface. A refined TV guide and full Home page.</string>
+</resources>

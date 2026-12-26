@@ -199,7 +199,11 @@ fun SettingsScreen(vm: SettingsViewModel, onAddPlaylist: () -> Unit, onEditPlayl
     BackHandler(enabled = inRows) { runCatching { groupFocus.requestFocus() } }
 
     // A colour picked for Celestial Glass or TV Friend shows here too (users, 22 Dec: Settings kept the default blue); the default keeps its own look.
-    val picked = LocalTheme.current.id in setOf(org.imdtv.iptvtv.data.settings.ThemeId.CELESTIAL_GLASS, org.imdtv.iptvtv.data.settings.ThemeId.TV_FRIEND) &&
+    val theme = LocalTheme.current
+    val premium = theme.id.isPremium
+    val focusFill = if (premium) theme.colors.focus else Color.White
+    val focusText = if (premium) theme.colors.onFocus else Color.Black
+    val picked = theme.id in setOf(org.imdtv.iptvtv.data.settings.ThemeId.CELESTIAL_GLASS, org.imdtv.iptvtv.data.settings.ThemeId.TV_FRIEND) &&
         vm.settings.collectAsState().value.themeColour != org.imdtv.iptvtv.data.settings.ThemeColour.DEFAULT
     Box(Modifier.fillMaxSize().then(if (picked) Modifier.background(androidx.compose.ui.graphics.Brush.linearGradient(LocalTheme.current.colors.bg))
         else Modifier.themeBackground(LocalTheme.current.colors.vodBg))) {
@@ -222,9 +226,9 @@ fun SettingsScreen(vm: SettingsViewModel, onAddPlaylist: () -> Unit, onEditPlayl
                         onFocused = { if (g != group) { page = null; playlist = null; sourcesOpen = false; mediaOpen = false; playlistsOpen = false; syncOpen = false; backupOpen = false; server = null }; group = g },
                     ) { f ->
                         Text(
-                            stringResource(g.labelRes), fontSize = 15.sp, color = if (f && !parked) Color.Black else if (g == group) Color.White else LocalTheme.current.colors.muted,
+                            stringResource(g.labelRes), fontSize = 15.sp, color = if (f && !parked) focusText else if (g == group) Color.White else theme.colors.muted,
                             modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
-                                .background(if (f && !parked) Color.White else if (g == group) Color(0x1FFFFFFF) else Color.Transparent)
+                                .background(if (f && !parked) focusFill else if (g == group) Color(0x1FFFFFFF) else Color.Transparent)
                                 .padding(horizontal = 14.dp, vertical = 9.dp),
                         )
                     }
@@ -496,6 +500,10 @@ fun SettingRow(
     /** Text, not a button: a darker card, never drawn focused. The caller keeps focus off it (focusProperties). */
     info: Boolean = false, onClick: () -> Unit,
 ) {
+    val theme = LocalTheme.current
+    val premium = theme.id.isPremium
+    val focusFill = if (premium) theme.colors.focus else Color.White
+    val focusText = if (premium) theme.colors.onFocus else Color.Black
     // Always the alpha modifier, so enabled flipping keeps the same focus node (a focused row losing it threw focus to the groups).
     FocusBox(onClick = { if (enabled && !info) onClick() }, modifier = modifier.alpha(if (enabled) 1f else .4f)) { focused ->
         val f = (focused && !info) || moving
@@ -505,18 +513,18 @@ fun SettingRow(
         val bring = androidx.compose.runtime.remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
         if (f) androidx.compose.runtime.LaunchedEffect(explanation, value) { androidx.compose.runtime.withFrameNanos { }; bring.bringIntoView() }
         Row(
-            Modifier.fillMaxWidth().bringIntoViewRequester(bring).clip(RoundedCornerShape(10.dp)).background(if (moving) MOVING else if (f) Color.White else if (info) Color(0x40000000) else Color(0x14FFFFFF))
+            Modifier.fillMaxWidth().bringIntoViewRequester(bring).clip(RoundedCornerShape(10.dp)).background(if (moving) MOVING else if (f) focusFill else if (info) Color(0x40000000) else if (premium) theme.colors.cell.copy(alpha = .65f) else Color(0x14FFFFFF))
                 .padding(horizontal = 18.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
-                Text(title, fontSize = 16.sp, color = if (f) Color.Black else Color.White)
-                Text(explanation, fontSize = 12.sp, lineHeight = 16.sp, color = if (f) Color(0xFF555555) else LocalTheme.current.colors.muted)
+                Text(title, fontSize = 16.sp, color = if (f) { if (moving) Color.Black else focusText } else Color.White)
+                Text(explanation, fontSize = 12.sp, lineHeight = 16.sp, color = if (f) { if (premium && !moving) focusText.copy(alpha = .85f) else Color(0xFF555555) } else theme.colors.muted)
             }
             if (value != null) {
                 Spacer(Modifier.width(16.dp))
                 // One line, at most 45% of the row (and 320 dp): a long value (a clean-up list, a URL in narrow Xcube) must not squeeze the title to nothing.
-                Text(value, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = if (f) Color.Black else Color.White,
+                Text(value, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = if (f) { if (moving) Color.Black else focusText } else Color.White,
                     maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = valueMax))
             }
             if (toggle != null) { Spacer(Modifier.width(16.dp)); Toggle(toggle, f) }

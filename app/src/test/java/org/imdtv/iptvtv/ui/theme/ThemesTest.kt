@@ -9,9 +9,11 @@ import org.imdtv.iptvtv.data.settings.themeIdOf
 
 class ThemesTest {
     @Test fun oldNamesReadAsCelestialGlass() {
-        listOf("SKY_GLASS", "MIDNIGHT", "PLEZY", "CUSTOM", "nonsense", null)
+        listOf("SKY_GLASS", "MIDNIGHT", "PLEZY", "CUSTOM", "nonsense")
             .forEach { assertEquals(it, ThemeId.CELESTIAL_GLASS, themeIdOf(it)) }
     }
+
+    @Test fun freshInstallUsesNordic() = assertEquals(ThemeId.VALHALLA_NORDIC, themeIdOf(null))
 
     @Test fun liquidGlassNameNowReads() = assertEquals(ThemeId.LIQUID_GLASS, themeIdOf("LIQUID_GLASS"))
 
@@ -63,5 +65,5 @@ class ThemesTest {
     }
 
     @Test fun interForTheGlassThemesTvFriendAndCelestialQ() = assertEquals(
-        setOf(ThemeId.CELESTIAL_GLASS, ThemeId.LIQUID_GLASS, ThemeId.TV_FRIEND, ThemeId.CELESTIAL_Q), ThemeId.entries.filter { themeFont(it) == Inter }.toSet())
+        setOf(ThemeId.VALHALLA_NORDIC, ThemeId.VALHALLA_SIGNATURE, ThemeId.CELESTIAL_GLASS, ThemeId.LIQUID_GLASS, ThemeId.TV_FRIEND, ThemeId.CELESTIAL_Q), ThemeId.entries.filter { themeFont(it) == Inter }.toSet())
 }

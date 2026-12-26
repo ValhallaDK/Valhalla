@@ -34,7 +34,7 @@ import org.imdtv.iptvtv.ui.cleanTabName
 import org.imdtv.iptvtv.ui.moveTab
 import org.imdtv.iptvtv.ui.topMenuOrder
 
-internal fun AppSettings.glass() = theme == ThemeId.CELESTIAL_GLASS || theme == ThemeId.LIQUID_GLASS
+internal fun AppSettings.glass() = theme.usesModernGuide
 /** #86/#92: the themes that take Theme colour and mode (the others are their colours by design). */
 private fun AppSettings.colourable() = glass() || theme == ThemeId.GAMESTATION || theme == ThemeId.TV_FRIEND
 
@@ -108,7 +108,7 @@ fun AppearanceLiveRows(vm: SettingsViewModel, first: FocusRequester) {
         val rowChoices = guideRowChoices(s.headerSize, s.theme == ThemeId.LIQUID_GLASS)
         ChoiceRow(stringResource(R.string.set_a_guide_rows), stringResource(R.string.set_a_guide_rows_expl), rowChoices, s.guideRows, { "$it" }, f, default = rowChoices.first()) { n -> vm.update { it.copy(guideRows = n) } }
         ChoiceRow(stringResource(R.string.set_a_header_size), stringResource(R.string.set_a_header_size_expl), HeaderSize.entries, s.headerSize, { stringResource(it.labelRes) }, default = AppSettings().headerSize) { h -> vm.update { it.withHeader(h) } }
-        if (s.theme == ThemeId.CELESTIAL_GLASS) {
+        if (s.theme == ThemeId.CELESTIAL_GLASS || s.theme.isPremium) {
             SwitchRow(stringResource(R.string.set_a_preview_fade), stringResource(R.string.set_a_preview_fade_expl), s.previewFade) { on -> vm.update { it.copy(previewFade = on) } }
         }
         SwitchRow(stringResource(R.string.set_a_rail_docked), stringResource(R.string.set_a_rail_docked_expl), s.railDocked) { on -> vm.update { it.copy(railDocked = on) } }
@@ -227,6 +227,8 @@ fun DateTimeRows(vm: SettingsViewModel, first: FocusRequester) {
 
 /** A picture of [t]'s guide: beside the theme list here, and on first run's theme page. */
 internal fun themePreviewRes(t: ThemeId) = when (t) {
+    ThemeId.VALHALLA_NORDIC -> R.drawable.theme_preview_valhalla_nordic
+    ThemeId.VALHALLA_SIGNATURE -> R.drawable.theme_preview_valhalla_signature
     ThemeId.CELESTIAL_GLASS -> R.drawable.theme_preview_celestial_glass
     ThemeId.CELESTIAL_PLUS -> R.drawable.theme_preview_celestial_plus
     ThemeId.CELESTIAL_RETRO -> R.drawable.theme_preview_celestial_retro

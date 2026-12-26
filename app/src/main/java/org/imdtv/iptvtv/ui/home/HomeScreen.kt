@@ -64,6 +64,7 @@ import org.imdtv.iptvtv.ui.live.PreviewEdge
 import org.imdtv.iptvtv.ui.live.backgroundBitmap
 import org.imdtv.iptvtv.ui.theme.LocalGlassBackdrop
 import org.imdtv.iptvtv.ui.theme.LocalTheme
+import org.imdtv.iptvtv.ui.theme.drawPremiumDetails
 import org.imdtv.iptvtv.ui.theme.glass
 import org.imdtv.iptvtv.ui.vod.Poster
 import org.imdtv.iptvtv.ui.vod.VodItem
@@ -185,14 +186,15 @@ fun HomeScreen(live: LiveViewModel, vod: VodViewModel, sports: org.imdtv.iptvtv.
     LaunchedEffect(settled, rows.firstOrNull()?.key) { if (settled && !touched) { col.scrollToItem(targetRow); androidx.compose.runtime.withFrameNanos { }; runCatching { first.requestFocus() } } }
 
     val backdrop = LocalGlassBackdrop.current
-    val colors = LocalTheme.current.colors
+    val theme = LocalTheme.current
+    val colors = theme.colors
     // TV Friend: a flat page, already moved clear of its side menu.
     val friend = LocalTheme.current.id == org.imdtv.iptvtv.data.settings.ThemeId.TV_FRIEND
     val start = if (friend) 8.dp else 24.dp
     var screen by remember { mutableStateOf(Size.Zero) }
     Box(Modifier.fillMaxSize().onPreviewKeyEvent { if (it.type == androidx.compose.ui.input.key.KeyEventType.KeyDown) touched = true; false }.onSizeChanged { screen = Size(it.width.toFloat(), it.height.toFloat()) }.then(if (friend) Modifier else Modifier.drawWithCache {
         val img = backdrop?.sharp ?: backgroundBitmap(colors, this, size, Offset.Zero, size)
-        onDrawBehind { drawImage(img) }
+        onDrawBehind { drawImage(img); drawPremiumDetails(theme) }
     })) {
         // The guide's preview: faded into the page in Celestial Glass, framed in Liquid Glass.
         Preview(live, visible = previewingId != null, screen = screen, edge = if (backdrop != null) PreviewEdge.RIM else PreviewEdge.FADE, flatBg = colors.bg.first().takeIf { friend },
@@ -243,7 +245,7 @@ fun HomeScreen(live: LiveViewModel, vod: VodViewModel, sports: org.imdtv.iptvtv.
 @Composable
 private fun Row2(focused: Boolean, content: @Composable () -> Unit) =
     androidx.compose.foundation.layout.Row(
-        Modifier.size(340.dp, 72.dp).clip(RoundedCornerShape(12.dp)).then(if (focused) Modifier.background(Color.White) else Modifier.glass(RoundedCornerShape(12.dp)).background(Color(0x1AFFFFFF)))
+        Modifier.size(340.dp, 72.dp).clip(RoundedCornerShape(12.dp)).then(if (focused) Modifier.background(LocalTheme.current.let { if (it.id.isPremium) it.colors.focus else Color.White }) else Modifier.glass(RoundedCornerShape(12.dp)).background(Color(0x1AFFFFFF)))
             .padding(horizontal = 18.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) { content() }
@@ -284,8 +286,8 @@ private fun ChannelCard(ch: ChannelEntity, p: GuideProgramme?, now: Long, name: 
                         onFocused: () -> Unit, onClick: () -> Unit) {
     FocusBox(onClick = onClick, onFocused = onFocused, modifier = modifier) { f ->
         Column(Modifier.width(196.dp)) {
-            Box(Modifier.fillMaxWidth().height(110.dp).clip(RoundedCornerShape(10.dp)).glass(RoundedCornerShape(10.dp)).background(Color(0x26FFFFFF))
-                .border(if (f) 3.dp else 1.dp, if (f) Color.White else Color(0x40FFFFFF), RoundedCornerShape(10.dp))) {
+            Box(Modifier.fillMaxWidth().height(110.dp).clip(RoundedCornerShape(10.dp)).glass(RoundedCornerShape(10.dp)).background(LocalTheme.current.let { if (it.id.isPremium) it.colors.vodCard else Color(0x26FFFFFF) })
+                .border(if (f) 3.dp else 1.dp, if (f) LocalTheme.current.let { if (it.id.isPremium) it.colors.focus else Color.White } else Color(0x40FFFFFF), RoundedCornerShape(10.dp))) {
                 // The programme's own picture when the guide has one (the logo small in its corner), else the logo.
                 val pic = p?.icon
                 if (pic != null) {
@@ -299,7 +301,7 @@ private fun ChannelCard(ch: ChannelEntity, p: GuideProgramme?, now: Long, name: 
             Text(name, fontSize = 11.sp, color = LocalTheme.current.colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             p?.takeIf { it.start <= now }?.let {
                 Box(Modifier.padding(top = 4.dp).fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)).background(Color(0x33FFFFFF))) {
-                    Box(Modifier.fillMaxWidth(progressOf(it, now)).fillMaxHeight().background(Color.White))
+                    Box(Modifier.fillMaxWidth(progressOf(it, now)).fillMaxHeight().background(LocalTheme.current.let { if (it.id.isPremium) it.colors.accent else Color.White }))
                 }
             }
         }

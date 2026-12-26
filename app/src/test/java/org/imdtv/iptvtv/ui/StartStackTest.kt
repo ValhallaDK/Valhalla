@@ -30,6 +30,8 @@ class StartStackTest {
         assertEquals(listOf(Screen.Home), startStack(true, glass, true))
         assertEquals(listOf(Screen.Home), startStack(true, glass.copy(theme = ThemeId.LIQUID_GLASS), true))
         assertEquals(listOf(Screen.Home), startStack(true, glass.copy(theme = ThemeId.TV_FRIEND), true))
+        assertEquals(listOf(Screen.Home), startStack(true, glass.copy(theme = ThemeId.VALHALLA_NORDIC), true))
+        assertEquals(listOf(Screen.Home), startStack(true, glass.copy(theme = ThemeId.VALHALLA_SIGNATURE), true))
         assertEquals(listOf(Screen.Live), startStack(true, glass.copy(theme = ThemeId.TELETEXT), true))
         assertEquals(listOf(Screen.Live, Screen.Player("", live = true)), startStack(true, glass.copy(lastChannelOnStart = true, lastLiveChannelId = 5), true))
         assertEquals(true, opensWithLogo(listOf(Screen.Home)))

@@ -353,7 +353,7 @@ private fun SeeMore(height: androidx.compose.ui.unit.Dp, onClick: () -> Unit) {
     val width = height * 2 / 3
     FocusBox(onClick = onClick) { f -> Column(Modifier.width(width + 6.dp)) {
         Box(Modifier.graphicsLayer { val s = if (f) 1.06f else 1f; scaleX = s; scaleY = s }
-            .border(2.dp, if (f) Color.White else Color.White.copy(alpha = .3f), RoundedCornerShape(8.dp)).padding(3.dp)
+            .border(2.dp, if (f) LocalTheme.current.let { if (it.id.isPremium) it.colors.focus else Color.White } else Color.White.copy(alpha = .3f), RoundedCornerShape(8.dp)).padding(3.dp)
             .size(width, height).clip(RoundedCornerShape(6.dp)).background(Color.White.copy(alpha = if (f) .16f else .06f)),
             contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -375,7 +375,7 @@ fun Poster(item: VodItem?, modifier: Modifier = Modifier, caption: Boolean = fal
         if (f && item != null) LaunchedEffect(item.detailKey) { onFocused() }
         Box(
             Modifier.graphicsLayer { val s = if (f) 1.06f else 1f; scaleX = s; scaleY = s }
-                .border(2.dp, if (f) Color.White else Color.Transparent, RoundedCornerShape(8.dp)).padding(3.dp)
+                .border(2.dp, if (f) LocalTheme.current.let { if (it.id.isPremium) it.colors.focus else Color.White } else Color.Transparent, RoundedCornerShape(8.dp)).padding(3.dp)
                 .size(width, height).clip(RoundedCornerShape(6.dp)).background(LocalTheme.current.colors.vodCard),
             contentAlignment = Alignment.BottomStart,
         ) {
@@ -615,7 +615,7 @@ fun VodDetailScreen(vm: VodViewModel, item: VodItem, onPlay: (url: String, title
                         FocusBox(onClick = { season = s }, onFocused = { season = s }, modifier = if (s == sel) Modifier.focusRequester(selFocus) else Modifier) { f ->
                             Text(stringResource(R.string.vod_season_tab, s), fontSize = 11.5.sp, fontWeight = FontWeight.Medium, maxLines = 1,
                                 color = if (s == sel) Color.Black else LocalTheme.current.colors.muted,
-                                modifier = Modifier.border(1.5.dp, if (f) Color.White else Color.Transparent, RoundedCornerShape(17.dp)).padding(2.dp)
+                                modifier = Modifier.border(1.5.dp, if (f) LocalTheme.current.let { if (it.id.isPremium) it.colors.focus else Color.White } else Color.Transparent, RoundedCornerShape(17.dp)).padding(2.dp)
                                     .clip(RoundedCornerShape(15.dp)).background(if (s == sel) Color.White else Color(0x14FFFFFF))
                                     .padding(horizontal = 13.dp, vertical = 5.dp))
                         }
@@ -629,7 +629,7 @@ fun VodDetailScreen(vm: VodViewModel, item: VodItem, onPlay: (url: String, title
                             Column {
                                 Box(
                                     Modifier.graphicsLayer { val s = if (f) 1.06f else 1f; scaleX = s; scaleY = s }
-                                        .border(2.dp, if (f) Color.White else Color.Transparent, RoundedCornerShape(8.dp)).padding(3.dp)
+                                        .border(2.dp, if (f) LocalTheme.current.let { if (it.id.isPremium) it.colors.focus else Color.White } else Color.Transparent, RoundedCornerShape(8.dp)).padding(3.dp)
                                         .size(210.dp, 118.dp).clip(RoundedCornerShape(6.dp)).background(LocalTheme.current.colors.vodCard),
                                 ) {
                                     (ep.thumb ?: d?.backdrop)?.let { AsyncImage(it, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }

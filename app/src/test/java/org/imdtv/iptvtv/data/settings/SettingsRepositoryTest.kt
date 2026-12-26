@@ -73,7 +73,7 @@ class SettingsRepositoryTest {
     }
 
     @Test fun eachThemeKeepsItsOwnLook() {
-        val liquid = AppSettings().copy(headerSize = HeaderSize.MEDIUM, themeColour = ThemeColour.TEAL).withTheme(ThemeId.LIQUID_GLASS)
+        val liquid = AppSettings(theme = ThemeId.CELESTIAL_GLASS).copy(headerSize = HeaderSize.MEDIUM, themeColour = ThemeColour.TEAL).withTheme(ThemeId.LIQUID_GLASS)
         assertEquals(HeaderSize.LARGE, liquid.headerSize) // Celestial's Medium doesn't carry over
         assertEquals(ThemeColour.DEFAULT, liquid.themeColour)
         val back = liquid.copy(guideRows = 8).withTheme(ThemeId.CELESTIAL_GLASS)
@@ -105,8 +105,10 @@ class SettingsRepositoryTest {
     }
 
     @Test fun themeRoundTrips() = runTest {
-        repo.update { it.copy(theme = ThemeId.CELESTIAL_GLASS) }
-        assertEquals(ThemeId.CELESTIAL_GLASS, repo.settings.first().theme)
+        for (id in ThemeId.entries) {
+            repo.update { it.copy(theme = id) }
+            assertEquals(id, repo.settings.first().theme)
+        }
         prefs.edit { it[stringPreferencesKey("theme")] = "MIDNIGHT" }
         assertEquals(ThemeId.CELESTIAL_GLASS, repo.settings.first().theme)
     }

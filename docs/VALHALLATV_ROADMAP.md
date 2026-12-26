@@ -14,12 +14,20 @@
 - Keep upstream credits and support donation links; ValhallaTV issues go to this fork. Review diagnostic logs for private data before sharing.
 - Keep the upstream version baseline (1.3.1 / 28) for this development branch; choose a new version before the first release.
 
-## Phase 2 — Two premium themes
+## Phase 2 — Two premium themes (implemented in the development branch; CI and TV validation pending)
 
 - **Nordic / Valhalla:** dark charcoal, bronze and gold, restrained Nordic-inspired geometry, strong D-pad focus contrast.
 - **Signature / Modern:** near-black graphite, champagne and cool slate, clean typography and minimal visual noise.
-- Both user-selectable; all nine existing theme choices and their saved per-theme settings remain available.
+- Both user-selectable at first setup and in Appearance; Nordic is the default for fresh installations. All nine legacy themes and their saved per-theme settings remain available. The included preview illustrations use sample content and are design previews, not screenshots.
 - Ensure all screens remain reachable: home, guide, player, movies, series, settings, recordings, multi-watch, sports, accessibility and remote control.
+
+### Theme design previews
+
+The mock-ups use fictitious channels and programmes; they are illustrative, not device screenshots.
+
+| Nordic | Signature |
+| --- | --- |
+| ![Nordic theme preview](../app/src/main/res/drawable-nodpi/theme_preview_valhalla_nordic.png) | ![Signature theme preview](../app/src/main/res/drawable-nodpi/theme_preview_valhalla_signature.png) |
 
 ## Phase 3 — Direct Google Drive recordings
 
