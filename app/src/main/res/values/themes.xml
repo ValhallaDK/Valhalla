@@ -2,4 +2,9 @@
     <style name="Theme.IptvTv" parent="@android:style/Theme.Material.NoActionBar">
         <item name="android:windowBackground">@android:color/black</item>
     </style>
+    <color name="valhalla_splash_background">#101214</color>
+    <!-- Before API 31 the window background is the actual OS starting window. -->
+    <style name="Theme.Valhalla.Starting" parent="@style/Theme.IptvTv">
+        <item name="android:windowBackground">@drawable/valhalla_starting_window</item>
+    </style>
 </resources>

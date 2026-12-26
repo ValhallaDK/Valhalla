@@ -2,9 +2,12 @@ package org.imdtv.iptvtv.ui
 
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
-import org.junit.Assert.assertEquals
+import androidx.compose.ui.test.onNodeWithContentDescription
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -19,40 +22,39 @@ import org.robolectric.annotation.GraphicsMode
 class OpeningLogoTest {
     @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
 
-    @Test fun startsHiddenAndEndsAtFullSize() {
-        assertEquals(OpeningFrame(0f, .92f), openingFrame(0f))
-        val end = openingFrame(OPENING_MS.toFloat())
-        assertEquals(1f, end.opacity, .0001f)
-        assertEquals(1f, end.scale, .0001f)
-        assertEquals(end, openingFrame(9_999f))
+    @Test fun staticLogoIsVisibleImmediatelyAndStaysWhileLoading() {
+        val opening = Opening(play = true)
+        val ready = mutableStateOf(false)
+        rule.mainClock.autoAdvance = false
+        rule.activity.setContentAfterLogo(opening, ready = { ready.value }) { BasicText("guide") }
+        repeat(3) { rule.mainClock.advanceTimeByFrame(); rule.waitForIdle() }
+        rule.onNodeWithContentDescription("ValhallaTV").assertExists()
+        rule.onNodeWithText("guide").assertDoesNotExist()
+        rule.mainClock.advanceTimeBy(5_000)
+        rule.waitForIdle()
+        assertTrue(opening.showing)
+        rule.onNodeWithContentDescription("ValhallaTV").assertExists()
+        rule.onNodeWithText("guide").assertDoesNotExist()
+
+        rule.runOnUiThread { ready.value = true; Snapshot.sendApplyNotifications() }
+        repeat(5) { rule.mainClock.advanceTimeByFrame(); rule.waitForIdle() }
+        rule.onNodeWithText("guide").assertExists()
+        rule.onNodeWithContentDescription("ValhallaTV").assertDoesNotExist()
+        assertFalse(opening.showing)
     }
 
-    @Test fun revealsWithoutOvershooting() {
-        var before = 0f
-        for (ms in 0..OPENING_MS step 20) {
-            val f = openingFrame(ms.toFloat())
-            assertTrue(f.opacity >= before)
-            assertTrue(f.opacity in 0f..1f)
-            assertTrue(f.scale in .92f..1.0001f)
-            before = f.opacity
-        }
-    }
-
-    @Test fun theScreensWaitForTheLogoAndASkipBringsThem() {
+    @Test fun readyAtLaunchDoesNotWaitForAnIntro() {
         val opening = Opening(play = true)
         rule.mainClock.autoAdvance = false
-        rule.activity.setContentAfterLogo(opening) { BasicText("guide") }
-        rule.mainClock.advanceTimeBy(500)
-        rule.waitForIdle()
-        rule.onNodeWithText("guide").assertDoesNotExist()
-        rule.runOnUiThread { opening.end(); androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications() }
-        repeat(60) { rule.mainClock.advanceTimeByFrame(); rule.waitForIdle() }
+        rule.activity.setContentAfterLogo(opening, ready = { true }) { BasicText("guide") }
+        repeat(5) { rule.mainClock.advanceTimeByFrame(); rule.waitForIdle() }
         rule.onNodeWithText("guide").assertExists()
-        assertEquals(Opening.Phase.GONE, opening.phase)
+        assertFalse(opening.showing)
     }
 
-    @Test fun noLogoWhenNotCold() {
-        rule.activity.setContentAfterLogo(Opening(play = false)) { BasicText("guide") }
+    @Test fun noLogoWhenReturningToAnExistingScreen() {
+        rule.activity.setContentAfterLogo(Opening(play = false), ready = { true }) { BasicText("guide") }
         rule.onNodeWithText("guide").assertExists()
+        rule.onNodeWithContentDescription("ValhallaTV").assertDoesNotExist()
     }
 }

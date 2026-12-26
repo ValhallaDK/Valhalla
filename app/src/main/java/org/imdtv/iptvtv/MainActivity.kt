@@ -93,6 +93,9 @@ class MainActivity : ComponentActivity() {
     private val sportsVm: org.imdtv.iptvtv.ui.sports.SportsViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Android has already drawn the manifest's starting theme. Restore the regular activity theme
+        // before any views are created (including the crash report and existing player).
+        setTheme(R.style.Theme_IptvTv)
         super.onCreate(savedInstanceState)
         alive++
         if (savedInstanceState == null) AppViewModel.homeCard = intent?.takeIf { it.action == org.imdtv.iptvtv.home.WatchNext.ACTION }?.getStringExtra(org.imdtv.iptvtv.home.WatchNext.EXTRA)
@@ -142,15 +145,10 @@ class MainActivity : ComponentActivity() {
                 app.player.shiftPlace = place
             }
         }
-        // Cold start only: not on coming back, a language change or the crash screen.
-        opening = org.imdtv.iptvtv.ui.Opening(play = savedInstanceState == null && !opened)
-        opened = true
-        // Where to start is known a moment later (settings and playlists are read from storage).
-        if (opening.playing) lifecycleScope.launch {
-            val start = app.stack.first { it != listOf(org.imdtv.iptvtv.ui.Screen.Loading) }
-            if (!org.imdtv.iptvtv.ui.opensWithLogo(start)) opening.skip()
-        }
-        setContentAfterLogo(opening) {
+        // On a fresh activity or a process restored without a navigation stack, show a static cover
+        // while settings and playlists are read. A normal resume or a language change needs no intro.
+        opening = org.imdtv.iptvtv.ui.Opening(play = savedInstanceState == null || !org.imdtv.iptvtv.ui.startupReady(app.stack.value))
+        setContentAfterLogo(opening, ready = { org.imdtv.iptvtv.ui.startupReady(app.stack.collectAsState().value) }) {
             val themeId = app.settings.collectAsState().value.theme
             val themeColour = app.settings.collectAsState().value.themeColour
             val themeDark = app.settings.collectAsState().value.themeDark
@@ -532,19 +530,24 @@ class MainActivity : ComponentActivity() {
     }
 
     private var opening = org.imdtv.iptvtv.ui.Opening(play = false)
-    /** The key that skipped the opening logo: its release mustn't reach the screen under it. */
-    private var skipKey = 0
+    /** A key pressed during startup: its repeats/release must not activate a newly drawn screen. */
+    private var launchKey = 0
 
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
         val down = event.action == android.view.KeyEvent.ACTION_DOWN
-        // Not volume or media keys, which are system keys too.
-        if (opening.playing && down && (!event.isSystem || event.keyCode == android.view.KeyEvent.KEYCODE_BACK)) {
-            skipKey = event.keyCode
-            opening.end()
+        if (launchKey != 0 && event.keyCode == launchKey) {
+            if (!down) launchKey = 0
             return true
         }
-        if (skipKey != 0 && event.keyCode == skipKey) {
-            if (!down) skipKey = 0
+        // Volume and other system keys keep working. Back may cancel a still-loading startup.
+        if (opening.showing && (!event.isSystem || event.keyCode == android.view.KeyEvent.KEYCODE_BACK)) {
+            if (down) {
+                launchKey = event.keyCode
+                if (event.keyCode == android.view.KeyEvent.KEYCODE_BACK && event.repeatCount == 0) {
+                    if (org.imdtv.iptvtv.ui.startupReady(app.stack.value)) opening.finish()
+                    else { exiting = true; finishAndRemoveTask() }
+                }
+            }
             return true
         }
         if (remoteButton(event)) return true
@@ -579,13 +582,17 @@ class MainActivity : ComponentActivity() {
         return true
     }
 
+    private var launchTouch = false
     override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
-        if (opening.playing) { if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN) opening.end(); return true }
+        if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN) launchTouch = opening.showing
+        if (launchTouch || opening.showing) {
+            if (event.actionMasked == android.view.MotionEvent.ACTION_UP || event.actionMasked == android.view.MotionEvent.ACTION_CANCEL) launchTouch = false
+            return true
+        }
         return super.dispatchTouchEvent(event)
     }
 
     private companion object {
-        /** This process has opened the app before. */ var opened = false
         /** Activities alive in this process: a quick reopen after exiting keeps the process. */ var alive = 0
     }
 

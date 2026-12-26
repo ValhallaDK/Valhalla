@@ -18,11 +18,13 @@ class StartStackTest {
 
     @Test fun noProviderShowsSetup() = assertEquals(listOf(Screen.Setup()), startStack(false, AppSettings(lastLiveChannelId = 5), true))
 
-    @Test fun theOpeningLogoOnlyWhereNoChannelStartsAtOnce() {
-        assertEquals(false, opensWithLogo(startStack(true, AppSettings(lastLiveChannelId = 5), true)))
-        assertEquals(true, opensWithLogo(startStack(true, AppSettings(lastChannelOnStart = false, lastLiveChannelId = 5), true)))
-        assertEquals(true, opensWithLogo(startStack(false, AppSettings(lastLiveChannelId = 5), true))) // first run
-        assertEquals(true, opensWithLogo(startStack(true, AppSettings(lastLiveChannelId = null), true)))
+    @Test fun startupCoverWaitsOnlyForTheActualDestination() {
+        assertEquals(false, startupReady(emptyList()))
+        assertEquals(false, startupReady(listOf(Screen.Loading)))
+        assertEquals(true, startupReady(startStack(true, AppSettings(lastLiveChannelId = 5), true)))
+        assertEquals(true, startupReady(startStack(true, AppSettings(lastChannelOnStart = false, lastLiveChannelId = 5), true)))
+        assertEquals(true, startupReady(startStack(false, AppSettings(lastLiveChannelId = 5), true)))
+        assertEquals(true, startupReady(startStack(true, AppSettings(lastLiveChannelId = null), true)))
     }
 
     @Test fun themesWithAHomePageOpenOnIt() {
@@ -34,7 +36,7 @@ class StartStackTest {
         assertEquals(listOf(Screen.Home), startStack(true, glass.copy(theme = ThemeId.VALHALLA_SIGNATURE), true))
         assertEquals(listOf(Screen.Live), startStack(true, glass.copy(theme = ThemeId.TELETEXT), true))
         assertEquals(listOf(Screen.Live, Screen.Player("", live = true)), startStack(true, glass.copy(lastChannelOnStart = true, lastLiveChannelId = 5), true))
-        assertEquals(true, opensWithLogo(listOf(Screen.Home)))
+        assertEquals(true, startupReady(listOf(Screen.Home)))
     }
 
     @Test fun homePageOffOpensOnLive() =
