@@ -32,14 +32,36 @@ jobs:
           test -x "$sdk/build-tools/35.0.0/aapt2"
           echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
-      - name: Unit tests and debug APK
-        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug
+      - name: Assemble debug APK
+        run: ./gradlew --no-daemon :app:assembleDebug
+      - name: Verify and name test APK
+        run: |
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          test -s "$apk"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/apk-info.txt"
+          grep -F "package: name='dk.valhallatv.app'" "$RUNNER_TEMP/apk-info.txt"
+          cp "$apk" "$RUNNER_TEMP/valhallatv-debug.apk"
       - name: Save debug APK for device testing
         uses: actions/upload-artifact@v4
         with:
           name: ValhallaTV-debug
-          path: app/build/outputs/apk/debug/*.apk
+          path: ${{ runner.temp }}/valhallatv-debug.apk
           if-no-files-found: error
+      - name: Unit tests (retry once only for a dependency rate limit)
+        shell: bash
+        run: |
+          set +e
+          ./gradlew --no-daemon :app:testDebugUnitTest 2>&1 | tee "$RUNNER_TEMP/unit-tests.log"
+          status=${PIPESTATUS[0]}
+          set -e
+          if [ "$status" -eq 0 ]; then exit 0; fi
+          if grep -Fq "Received status code 429" "$RUNNER_TEMP/unit-tests.log"; then
+            echo "Maven Central rate-limited a dependency; retrying in 60 seconds."
+            sleep 60
+            ./gradlew --no-daemon :app:testDebugUnitTest
+          else
+            exit "$status"
+          fi
       - name: Save unit test reports
         if: always()
         uses: actions/upload-artifact@v4
