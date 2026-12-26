@@ -439,7 +439,7 @@ private fun Hero(item: VodItem, d: VodDetail?, modifier: Modifier, extra: String
     // User, 21 Dec: the title and the genres run wider than the plot, on one line, and scroll when longer still.
     val wide = Modifier.wrapContentWidth(Alignment.Start, unbounded = true).width(HERO_WIDE)
     Column(modifier) {
-        org.imdtv.iptvtv.ui.ScrollingLine(localized?.title ?: item.name, fontSize = 40.sp * org.imdtv.iptvtv.ui.LocalVodTitleScale.current, lineHeight = 42.sp * org.imdtv.iptvtv.ui.LocalVodTitleScale.current,
+        org.imdtv.iptvtv.ui.ScrollingLine(item.name, fontSize = 40.sp * org.imdtv.iptvtv.ui.LocalVodTitleScale.current, lineHeight = 42.sp * org.imdtv.iptvtv.ui.LocalVodTitleScale.current,
             fontWeight = FontWeight.ExtraBold, color = Color.White, modifier = wide)
         Meta(item, d, extra, resolution, tmdb, wide, localized)
         (localized?.overview ?: d?.plot)?.let {

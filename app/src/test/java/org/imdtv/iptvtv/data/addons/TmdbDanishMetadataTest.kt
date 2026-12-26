@@ -18,7 +18,7 @@ class TmdbDanishMetadataTest {
     @Test fun filmUsesDanishTranslationAndGenres() = runTest {
         reply("""{"results":[{"id":11,"title":"Eksempel","original_title":"Example","release_date":"2020-01-01"}]}""")
         reply("""{"original_language":"en","title":"Example","overview":"English fallback","genres":[{"name":"Drama"}],"translations":{"translations":[{"iso_639_1":"da","iso_3166_1":"DK","data":{"title":"Eksempel","overview":"En dansk beskrivelse."}}]}}""")
-        assertEquals(DanishVodMetadata("Eksempel", "En dansk beskrivelse.", "Drama"), client.danishMetadata("key", false, "EN - Example (2020)", null))
+        assertEquals(DanishVodMetadata("En dansk beskrivelse.", "Drama"), client.danishMetadata("key", false, "EN - Example (2020)", null))
         val search = server.takeRequest().requestUrl!!
         assertEquals("/3/search/movie", search.encodedPath)
         assertEquals("da-DK", search.queryParameter("language"))
@@ -31,7 +31,7 @@ class TmdbDanishMetadataTest {
     @Test fun seriesWithMissingTranslationDoesNotUseEnglishFallback() = runTest {
         reply("""{"results":[{"id":22,"name":"Example","original_name":"Example","first_air_date":"2021-01-01"}]}""")
         reply("""{"original_language":"en","name":"Example","overview":"English fallback","genres":[{"name":"Krimi"}],"translations":{"translations":[{"iso_639_1":"da","iso_3166_1":"DK","data":{"name":"","overview":""}}]}}""")
-        assertEquals(DanishVodMetadata(null, null, "Krimi"), client.danishMetadata("key", true, "Example", 2021))
+        assertEquals(DanishVodMetadata(null, "Krimi"), client.danishMetadata("key", true, "Example", 2021))
         assertEquals("/3/search/tv", server.takeRequest().requestUrl!!.encodedPath)
         assertEquals("/3/tv/22", server.takeRequest().requestUrl!!.encodedPath)
     }

@@ -77,7 +77,7 @@ class TmdbRefused(val status: TmdbStatus) : Exception(status.name)
 data class TmdbMatch(val score: Double?, val id: Long?, val genres: List<Int> = emptyList(), val popularity: Double = 0.0)
 
 /** Only verified Danish fields; null means that field should keep the provider's metadata. */
-data class DanishVodMetadata(val title: String?, val overview: String?, val genres: String?)
+data class DanishVodMetadata(val overview: String?, val genres: String?)
 
 class TmdbClient(private val http: OkHttpClient, private val base: HttpUrl = "https://api.themoviedb.org/".toHttpUrl()) {
     private val json = Json { ignoreUnknownKeys = true }
@@ -130,8 +130,8 @@ class TmdbClient(private val http: OkHttpClient, private val base: HttpUrl = "ht
             data.firstNotNullOfOrNull { it.text(field) } ?: detail.text(field).takeIf { originallyDanish }
         val genres = detail["genres"]?.jsonArray.orEmpty().mapNotNull { it.jsonObject.text("name") }
             .joinToString(", ").ifBlank { null }
-        return DanishVodMetadata(translated(titleField), translated("overview"), genres)
-            .takeIf { it.title != null || it.overview != null || it.genres != null }
+        return DanishVodMetadata(translated("overview"), genres)
+            .takeIf { it.overview != null || it.genres != null }
     }
 
     private fun kotlinx.serialization.json.JsonObject.text(field: String): String? =

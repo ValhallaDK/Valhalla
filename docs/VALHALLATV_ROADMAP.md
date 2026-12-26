@@ -32,7 +32,7 @@ The mock-ups use fictitious channels and programmes; they are illustrative, not 
 ## Performance and TV usability
 
 - Category sorting: short D-pad presses move by one; hold up/down for 500 ms to jump to the beginning/end of the current playlist's categories in one transaction. OK places the category; Back restores its original position.
-- Danish movie and series details: when TMDB is enabled with a user API key and the app language is Danish, fetch an unambiguous match on demand and prefer verified Danish title, synopsis and localized genres. Keep provider metadata for missing fields and leave playback, episode IDs and catalogue ordering intact. Cache up to 200 opened titles in memory.
+- Danish movie and series details: when TMDB is enabled with a user API key and the app language is Danish, fetch an unambiguous match on demand and prefer verified Danish synopsis and localized genres. Preserve the playlist's original displayed titles; keep provider metadata for missing fields and leave playback, episode IDs and catalogue ordering intact. Cache up to 200 opened titles in memory.
 - Next: profile startup and first guide load, database queries, image memory, scrolling/zapping latency and release build size on actual Chromecast hardware before choosing further optimizations.
 - Future: smart zapping, profiles, improved remote controls, and optional direct recordings (below).
 
