@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="set_a_category_move_hint">上下：移動 · 長押し：先頭/末尾 · OK：確定 · 戻る：取消</string>
+</resources>

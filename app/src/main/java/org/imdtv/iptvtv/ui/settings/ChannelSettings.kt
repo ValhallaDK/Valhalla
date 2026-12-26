@@ -267,22 +267,72 @@ private fun CategoryListPage(vm: SettingsViewModel, kind: Kind, first: FocusRequ
     var movedFrom by remember { mutableStateOf(0) }
     BackHandler(enabled = moving == null, onBack = onClose)
     val list = rememberLazyListState()
+    val moveFocus = remember { FocusRequester() }
+    val keys = remember { CategoryMovePress() }
+    val holdJob = remember { arrayOfNulls<kotlinx.coroutines.Job>(1) }
+    val scope = rememberCoroutineScope()
+    fun resetPress() { holdJob[0]?.cancel(); holdJob[0] = null; keys.reset() }
+    fun finishMove() { resetPress(); moving = null }
+    fun applyMove(cat: CategoryEntity, action: CategoryMovePress.Move?) {
+        if (action == null || moving != cat.id) return
+        if (action.jump) vm.moveTo(cat, if (action.direction < 0) 0 else Int.MAX_VALUE)
+        else vm.move(cat, action.direction)
+    }
     // Movies and series list every playlist that has them: a heading per playlist when there's more than one.
     val names = vm.providers.collectAsState().value.associate { it.id to it.name }
     val entries: List<Any> = rows.groupBy { it.category.providerId }.let { g ->
         if (g.size < 2) rows else g.flatMap { (id, l) -> listOf<Any>(id to names[id].orEmpty()) + l } }
     val movingIndex = entries.indexOfFirst { it is CategoryRow && it.category.id == moving }
     // Keep the row being moved on screen (+2 for the Show all / Hide all rows above it).
-    LaunchedEffect(movingIndex) {
+    LaunchedEffect(moving, movingIndex) {
         if (movingIndex < 0) return@LaunchedEffect
+        val id = moving
         val visible = list.layoutInfo.visibleItemsInfo.map { it.index }
-        if (movingIndex + 2 !in visible.drop(1).dropLast(1)) list.scrollToItem((movingIndex + 2 - 3).coerceAtLeast(0))
+        if (movingIndex + 2 !in visible.drop(1).dropLast(1)) {
+            list.scrollToItem((movingIndex + 2 - 3).coerceAtLeast(0))
+            withFrameNanos { }
+            if (moving == id) runCatching { moveFocus.requestFocus() }
+        }
     }
     val countHint = when (kind) { Kind.LIVE -> R.plurals.set_a_cat_hint_channels; Kind.MOVIE -> R.plurals.set_a_cat_hint_movies; Kind.SERIES -> R.plurals.set_a_cat_hint_series }
-    val scope = rememberCoroutineScope()
     // Leaving the list (to the tabs or the group list) resets it, so coming back starts at the top.
     LazyColumn(state = list, verticalArrangement = Arrangement.spacedBy(6.dp),
-        modifier = Modifier.onFocusChanged { if (!it.hasFocus && moving == null) scope.launch { list.scrollToItem(0) } }) {
+        modifier = Modifier.onFocusChanged { if (!it.hasFocus && moving == null) scope.launch { list.scrollToItem(0) } }
+            // Keep the hold state on the list, not the lazy row (which may be recycled after a jump).
+            .onPreviewKeyEvent { e ->
+                val cat = rows.firstOrNull { it.category.id == moving }?.category ?: return@onPreviewKeyEvent false
+                val down = e.type == KeyEventType.KeyDown
+                val native = e.nativeKeyEvent
+                when (e.key) {
+                    Key.DirectionUp, Key.DirectionDown -> {
+                        val direction = if (e.key == Key.DirectionUp) -1 else 1
+                        val elapsed = native.eventTime - native.downTime
+                        if (down) {
+                            if (native.repeatCount == 0) {
+                                resetPress()
+                                keys.start(direction)
+                                holdJob[0] = scope.launch {
+                                    kotlinx.coroutines.delay(CategoryMovePress.HOLD_MS)
+                                    applyMove(cat, keys.hold(direction))
+                                }
+                            } else if (elapsed >= CategoryMovePress.HOLD_MS || native.isLongPress) {
+                                applyMove(cat, keys.hold(direction))
+                            }
+                        } else if (e.type == KeyEventType.KeyUp) {
+                            val action = keys.release(direction, elapsed, native.isCanceled)
+                            if (action != null) { holdJob[0]?.cancel(); holdJob[0] = null }
+                            applyMove(cat, action)
+                        }
+                        true
+                    }
+                    Key.DirectionLeft, Key.DirectionRight -> true
+                    Key.Back -> {
+                        if (!down) { vm.moveTo(cat, movedFrom); finishMove() }
+                        true
+                    }
+                    else -> false
+                }
+            }) {
         item { SettingRow(stringResource(R.string.set_a_show_all), stringResource(when (kind) { Kind.LIVE -> R.string.set_a_show_all_live; Kind.MOVIE -> R.string.set_a_show_all_movies; Kind.SERIES -> R.string.set_a_show_all_series }), null, Modifier.focusRequester(first)) { pending.clear(); vm.setAllHidden(false) } }
         item { SettingRow(stringResource(R.string.set_a_hide_all), stringResource(when (kind) { Kind.LIVE -> R.string.set_a_hide_all_live; Kind.MOVIE -> R.string.set_a_hide_all_movies; Kind.SERIES -> R.string.set_a_hide_all_series }), null) { pending.clear(); vm.setAllHidden(true) } }
         items(entries, key = { if (it is CategoryRow) it.category.id else "h${(it as Pair<*, *>).first}" }) { e ->
@@ -296,25 +346,18 @@ private fun CategoryListPage(vm: SettingsViewModel, kind: Kind, first: FocusRequ
             // OK toggles shown/hidden, a long OK picks the category up to move (user, 2026-11-13).
             // canFocus reads `moving` itself: the captured isMoving is stale when the lambda re-runs, which dropped focus.
             FocusBox(
-                onClick = { if (moving != null) moving = null else { pending[cat.id] = !hidden; vm.setHidden(cat, !hidden) } }, // touch: any tap drops
+                onClick = { if (moving != null) finishMove() else { pending[cat.id] = !hidden; vm.setHidden(cat, !hidden) } }, // touch: any tap drops
                 // Hold OK picks it up at once, as Manage channels (no Move up / Move down box).
                 modifier = Modifier.focusProperties { canFocus = moving == null || moving == cat.id }
-                    .onLongOk { if (moving == null) { moving = cat.id; movedFrom = rows.indexOfFirst { it.category.id == cat.id } } }
-                    .then(if (isMoving) Modifier.onSwipe(horizontal = false) { _, dy -> vm.move(cat, dy) } else Modifier) // touch: drag it
-                    .onPreviewKeyEvent { e ->
-                        if (!isMoving) return@onPreviewKeyEvent false
-                        val down = e.type == KeyEventType.KeyDown
-                        when (e.key) {
-                            Key.DirectionUp -> { if (down) vm.move(cat, -1); true }
-                            Key.DirectionDown -> { if (down) vm.move(cat, 1); true }
-                            Key.DirectionLeft, Key.DirectionRight -> true
-                            Key.Back -> { // cancel: put it back where it started
-                                if (!down) { vm.move(cat, movedFrom - rows.indexOfFirst { it.category.id == cat.id }); moving = null }
-                                true
-                            }
-                            else -> false
+                    .then(if (isMoving) Modifier.focusRequester(moveFocus) else Modifier)
+                    .onLongOk {
+                        if (moving == null) {
+                            resetPress()
+                            movedFrom = rows.filter { it.category.providerId == cat.providerId }.indexOfFirst { it.category.id == cat.id }
+                            moving = cat.id
                         }
-                    },
+                    }
+                    .then(if (isMoving) Modifier.onSwipe(horizontal = false) { _, dy -> vm.move(cat, dy) } else Modifier),
             ) { f ->
                 Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp))
                     .background(if (isMoving) Color(0xFFE5A00D) else if (f) Color.White else Color(0x14FFFFFF))
@@ -322,7 +365,7 @@ private fun CategoryListPage(vm: SettingsViewModel, kind: Kind, first: FocusRequ
                     Column(Modifier.weight(1f)) {
                         val fg = if (f || isMoving) Color.Black else Color.White
                         Text((if (isMoving) "↕ " else "") + cat.name.ifEmpty { stringResource(R.string.set_a_uncategorised) }, fontSize = 16.sp, color = fg, maxLines = 1)
-                        Text(if (isMoving) stringResource(R.string.set_a_move_hint) else pluralStringResource(countHint, r.count, r.count),
+                        Text(if (isMoving) stringResource(R.string.set_a_category_move_hint) else pluralStringResource(countHint, r.count, r.count),
                             fontSize = 12.sp, color = if (f || isMoving) Color(0xFF555555) else LocalTheme.current.colors.muted)
                     }
                     if (!isMoving) Toggle(!hidden, f) // hidden while moving: the gold track would vanish into the gold row

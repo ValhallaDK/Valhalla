@@ -15,14 +15,23 @@ class CategoryRepository(private val db: AppDatabase) {
         db.categoryDao().update(changed)
     }
 
-    /** Renumbers the kind's categories 0..n−1 in their current order, then moves one [delta] places, clamped at the ends. */
-    suspend fun move(providerId: Long, kind: Kind, categoryId: Long, delta: Int) = db.withTransaction {
+    /** Moves by [delta] places within the provider and kind, clamped at the ends. */
+    suspend fun move(providerId: Long, kind: Kind, categoryId: Long, delta: Int) =
+        reorder(providerId, kind, categoryId) { from, last -> (from.toLong() + delta).coerceIn(0L, last.toLong()).toInt() }
+
+    /** Moves directly to [index] in one transaction (0 = top, Int.MAX_VALUE = bottom). */
+    suspend fun moveTo(providerId: Long, kind: Kind, categoryId: Long, index: Int) =
+        reorder(providerId, kind, categoryId) { _, last -> index.coerceIn(0, last) }
+
+    private suspend fun reorder(providerId: Long, kind: Kind, categoryId: Long, target: (Int, Int) -> Int): Unit = db.withTransaction {
         val list = db.categoryDao().all(providerId, kind).toMutableList()
         val from = list.indexOfFirst { it.id == categoryId }
         if (from < 0) return@withTransaction
+        val to = target(from, list.lastIndex)
         val cat = list.removeAt(from)
-        list.add((from + delta).coerceIn(0, list.size), cat)
-        db.categoryDao().update(list.mapIndexedNotNull { i, c -> if (c.sortOrder != i) c.copy(sortOrder = i) else null })
+        list.add(to, cat)
+        val changed = list.mapIndexedNotNull { i, c -> if (c.sortOrder != i) c.copy(sortOrder = i) else null }
+        if (changed.isNotEmpty()) db.categoryDao().update(changed)
     }
 
     /** Renumbers the category's channels (hidden ones too) 0..n−1 in guide order, then moves one [delta] places, clamped. */

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="addons_tmdb_on">TMDB-bedømmelser</string>
-    <string name="addons_tmdb_on_expl">Viser hver films og series TMDB-bedømmelse på plakaten og detaljesiden. Kræver din egen gratis TMDB-nøgle.</string>
+    <string name="addons_tmdb_on">TMDB-bedømmelser og dansk metadata</string>
+    <string name="addons_tmdb_on_expl">Viser TMDB-bedømmelser og danske titler, beskrivelser og genrer, når de findes. Kræver din egen gratis TMDB-nøgle.</string>
     <string name="addons_tmdb_key">TMDB API-nøgle</string>
     <string name="addons_tmdb_key_expl">API-nøglen eller API-læseadgangstoken fra themoviedb.org › Indstillinger › API (gratis konto).</string>
     <string name="addons_tmdb_status">Nøglestatus</string>

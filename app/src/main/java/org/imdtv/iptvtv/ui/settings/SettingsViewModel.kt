@@ -257,6 +257,7 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
     // One move at a time: quick presses each read the order the last one wrote.
     private val moveLock = kotlinx.coroutines.sync.Mutex()
     fun move(cat: CategoryEntity, delta: Int) = launchFor { _ -> moveLock.withLock { categoryRepo.move(cat.providerId, cat.kind, cat.id, delta) } }
+    fun moveTo(cat: CategoryEntity, index: Int) = launchFor { _ -> moveLock.withLock { categoryRepo.moveTo(cat.providerId, cat.kind, cat.id, index) } }
     // --- Sort by (issue #9), as the guide's long-press menu ---
     private fun strip() = org.imdtv.iptvtv.data.catalogue.channelStrip(nameStrip.value, settings.value.removeNameSymbols, settings.value.capitaliseNames)
     fun sortOf(e: org.imdtv.iptvtv.data.repo.RailEntry): Flow<org.imdtv.iptvtv.data.db.SortBy> =

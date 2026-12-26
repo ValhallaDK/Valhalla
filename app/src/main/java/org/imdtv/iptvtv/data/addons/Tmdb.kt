@@ -76,6 +76,9 @@ class TmdbRefused(val status: TmdbStatus) : Exception(status.name)
 
 data class TmdbMatch(val score: Double?, val id: Long?, val genres: List<Int> = emptyList(), val popularity: Double = 0.0)
 
+/** Only verified Danish fields; null means that field should keep the provider's metadata. */
+data class DanishVodMetadata(val title: String?, val overview: String?, val genres: String?)
+
 class TmdbClient(private val http: OkHttpClient, private val base: HttpUrl = "https://api.themoviedb.org/".toHttpUrl()) {
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -91,6 +94,48 @@ class TmdbClient(private val http: OkHttpClient, private val base: HttpUrl = "ht
         return TmdbMatch(avg?.takeIf { votes >= MIN_VOTES }?.let { Math.round(it * 10) / 10.0 }, first["id"]?.jsonPrimitive?.longOrNull,
             genreIds(first), first["popularity"]?.jsonPrimitive?.doubleOrNull ?: 0.0)
     }
+
+    /** Fetches Danish details on demand, never changing the item's identity or playback information.
+     * Require an unambiguous title/year match instead of blindly using the first result.
+     * Explicit Danish translations prevent TMDB's untranslated defaults from overwriting provider descriptions.
+     */
+    suspend fun danishMetadata(key: String, series: Boolean, name: String, year: Int?): DanishVodMetadata? {
+        if (key.isBlank()) return null
+        val title = org.imdtv.iptvtv.data.source.subtitleQuery(name).ifBlank { return null }
+        val wantedYear = tmdbKey(series, name, year)?.substringAfterLast('|')?.toIntOrNull()
+        val titleField = if (series) "name" else "title"
+        val originalField = if (series) "original_name" else "original_title"
+        val dateField = if (series) "first_air_date" else "release_date"
+        fun norm(s: String) = org.imdtv.iptvtv.data.search.foldForSearch(s).trim()
+        val wanted = norm(title)
+        if (wanted.isBlank()) return null
+        val searchUrl = base.newBuilder().addPathSegments(if (series) "3/search/tv" else "3/search/movie")
+            .addQueryParameter("query", title).addQueryParameter("language", "da-DK")
+            .apply { if (wantedYear != null) addQueryParameter(if (series) "first_air_date_year" else "year", "$wantedYear") }.build()
+        val matching = json.parseToJsonElement(get(key, searchUrl)).jsonObject["results"]?.jsonArray.orEmpty().map { it.jsonObject }
+            .filter { row ->
+                listOfNotNull(row.text(titleField), row.text(originalField)).any { norm(it) == wanted } &&
+                    (wantedYear == null || row.text(dateField)?.take(4)?.toIntOrNull() == wantedYear)
+            }
+        val id = matching.singleOrNull()?.get("id")?.jsonPrimitive?.longOrNull ?: return null
+        val detailUrl = base.newBuilder().addPathSegments(if (series) "3/tv/$id" else "3/movie/$id")
+            .addQueryParameter("language", "da-DK").addQueryParameter("append_to_response", "translations").build()
+        val detail = json.parseToJsonElement(get(key, detailUrl)).jsonObject
+        val translations = detail["translations"]?.jsonObject?.get("translations")?.jsonArray.orEmpty().map { it.jsonObject }
+            .filter { it.text("iso_639_1") == "da" }
+            .sortedByDescending { it.text("iso_3166_1") == "DK" }
+        val data = translations.mapNotNull { it["data"]?.jsonObject }
+        val originallyDanish = detail.text("original_language") == "da"
+        fun translated(field: String): String? =
+            data.firstNotNullOfOrNull { it.text(field) } ?: detail.text(field).takeIf { originallyDanish }
+        val genres = detail["genres"]?.jsonArray.orEmpty().mapNotNull { it.jsonObject.text("name") }
+            .joinToString(", ").ifBlank { null }
+        return DanishVodMetadata(translated(titleField), translated("overview"), genres)
+            .takeIf { it.title != null || it.overview != null || it.genres != null }
+    }
+
+    private fun kotlinx.serialization.json.JsonObject.text(field: String): String? =
+        this[field]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }
 
     /** Genre id → name in [language] (ISO 639-1). */
     suspend fun genres(key: String, series: Boolean, language: String): Map<Int, String> {

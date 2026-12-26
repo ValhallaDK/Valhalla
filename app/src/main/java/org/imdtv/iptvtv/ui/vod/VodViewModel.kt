@@ -267,6 +267,36 @@ class VodViewModel(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Localized details are loaded only for opened titles, independently of provider details.
+     * Bound the session cache and retry network failures when the page is opened again.
+     */
+    private val danishCache = LinkedHashMap<Pair<Kind, Long>, org.imdtv.iptvtv.data.addons.DanishVodMetadata?>()
+    private val danishLoading = HashSet<Pair<Kind, Long>>()
+    private val danishGate = kotlinx.coroutines.sync.Semaphore(2)
+    val danishMetadataEnabled = c.settings.settings.map { it.tmdbOn && it.tmdbKey.isNotBlank() }.distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    val danishMetadata = MutableStateFlow<Map<Pair<Kind, Long>, org.imdtv.iptvtv.data.addons.DanishVodMetadata?>>(emptyMap())
+
+    fun loadDanishMetadata(item: VodItem) {
+        val key = item.detailKey
+        if (danishCache.containsKey(key) || !danishLoading.add(key)) return
+        viewModelScope.launch {
+            try {
+                val settings = c.settings.settings.first()
+                if (!settings.tmdbOn || settings.tmdbKey.isBlank()) return@launch
+                danishGate.acquire()
+                try {
+                    val metadata = c.tmdbClient.danishMetadata(settings.tmdbKey, item.kind == Kind.SERIES, item.name, item.year)
+                    danishCache[key] = metadata
+                    if (danishCache.size > 200) danishCache.remove(danishCache.keys.first())
+                    danishMetadata.value = danishCache.toMap()
+                } finally { danishGate.release() }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) { Log.i("IptvTmdb", "Danish metadata unavailable: ${e.javaClass.simpleName}") }
+            finally { danishLoading.remove(key) }
+        }
+    }
+
     init {
         viewModelScope.launch { clearQueryOnScopeChange(searchScope, query) }
         // Leave a grid whose category vanished or belongs to a previously active provider.

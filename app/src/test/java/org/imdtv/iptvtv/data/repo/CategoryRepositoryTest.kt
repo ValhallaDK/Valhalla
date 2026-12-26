@@ -46,6 +46,27 @@ class CategoryRepositoryTest {
     }
 
     @Test
+    fun jumpToEndsAndRestoreKeepsHiddenAndOtherKinds() = runTest {
+        val p = db.insertTestProvider()
+        db.categoryDao().upsert(listOf(
+            CategoryEntity(providerId = p, kind = Kind.LIVE, remoteId = "a", name = "A", sortOrder = 0),
+            CategoryEntity(providerId = p, kind = Kind.LIVE, remoteId = "b", name = "B", sortOrder = 1, hidden = true),
+            CategoryEntity(providerId = p, kind = Kind.LIVE, remoteId = "c", name = "C", sortOrder = 2),
+            CategoryEntity(providerId = p, kind = Kind.MOVIE, remoteId = "m", name = "M", sortOrder = 7),
+        ))
+        val c = id(p, "c")
+        suspend fun all() = db.categoryDao().all(p, Kind.LIVE).map { it.remoteId }
+        repo.moveTo(p, Kind.LIVE, c, 0)
+        assertEquals(listOf("c", "a", "b"), all())
+        repo.moveTo(p, Kind.LIVE, c, Int.MAX_VALUE)
+        assertEquals(listOf("a", "b", "c"), all())
+        repo.moveTo(p, Kind.LIVE, c, 1)
+        assertEquals(listOf("a", "c", "b"), all())
+        assertEquals(listOf("a", "c"), order(p))
+        assertEquals(7, db.categoryDao().all(p, Kind.MOVIE).single().sortOrder)
+    }
+
+    @Test
     fun hiddenAndOrderSurviveSync() = runTest {
         val p = db.insertTestProvider()
         val src = FakeSource(liveCats = listOf(live("1", "A"), live("2", "B"), live("3", "C")),
