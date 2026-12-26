@@ -1,0 +1,256 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Navigation labels (XMB, Xcube) -->
+    <string name="vod_nav_search">Søg</string>
+    <string name="vod_nav_live">Live-TV</string>
+    <string name="vod_nav_movies">Film</string>
+    <string name="vod_nav_series">Serier</string>
+    <string name="vod_nav_recordings">Optagelser</string>
+    <string name="vod_nav_settings">Indstillinger</string>
+
+    <!-- Retro -->
+    <string name="vod_retro_tab_search">SØG</string>
+    <string name="vod_retro_tab_guide">TV-GUIDE</string>
+    <string name="vod_retro_tab_movies">FILM</string>
+    <string name="vod_retro_tab_series">SERIER</string>
+    <string name="vod_retro_tab_recordings">OPTAGELSER</string>
+    <string name="vod_retro_tab_settings">INDSTILLINGER</string>
+    <string name="vod_retro_more">MERE…</string>
+    <string name="vod_retro_back">TILBAGE</string>
+    <string name="vod_retro_press">"Tryk på "</string>
+    <string name="vod_retro_select">OK</string>
+    <string name="vod_retro_to_view">" for at se"</string>
+
+    <!-- Xcube -->
+    <string name="vod_xcube_blade_search">søg</string>
+    <string name="vod_xcube_blade_live">live-tv</string>
+    <string name="vod_xcube_blade_movies">film</string>
+    <string name="vod_xcube_blade_series">serier</string>
+    <string name="vod_xcube_blade_recordings">optagelser</string>
+    <string name="vod_xcube_blade_settings">indstillinger</string>
+    <string name="vod_xcube_back">↩ Tilbage</string>
+    <string name="vod_xcube_select_ok">Vælg OK</string>
+    <string name="vod_xcube_blades">◀ faner ▶</string>
+
+    <!-- Shared -->
+    <string name="vod_uncategorised">Uden kategori</string>
+    <string name="vod_live_categories_hidden">Alle livekategorier er skjult. Vis dem igen i Indstillinger › Kanaler og kategorier.</string>
+    <string name="vod_all">Alle</string>
+    <string name="vod_all_movies">Alle film</string>
+    <string name="vod_all_series">Alle serier</string>
+    <string name="vod_search_in">Søg i %1$s…</string>
+    <string name="vod_no_matches">Ingen resultater</string>
+    <string name="vod_nothing_here">Intet her</string>
+    <string name="vod_no_channels">Ingen kanaler</string>
+    <string name="vod_no_guide_info">Ingen guideoplysninger</string>
+    <string name="vod_next_programme">Næste: %1$s %2$s</string>
+    <string name="vod_now_programme">Nu: %1$s %2$s–%3$s</string>
+    <string name="vod_cancel">Annuller</string>
+    <string name="vod_ok">OK</string>
+    <string name="vod_minutes_short">%1$d min.</string>
+    <string name="vod_hours_short">%1$d t.</string>
+    <string name="vod_hours_minutes_short">%1$d t. %2$d min.</string>
+
+    <!-- Search -->
+    <string name="vod_search_hint">Søg efter kanaler, film og serier</string>
+    <string name="vod_search_prompt">Indtast eller sig en del af et navn</string>
+    <string name="vod_search_channels">Kanaler</string>
+    <string name="vod_search_movies">Film</string>
+    <string name="vod_search_series">Serier</string>
+    <string name="vod_search_no_channels">Ingen kanaler fundet</string>
+    <string name="vod_search_no_movies">Ingen film fundet</string>
+    <string name="vod_search_no_series">Ingen serier fundet</string>
+    <string name="vod_search_none_found">Ingen fundet</string>
+    <string name="vod_search_count_of">%1$d af %2$d</string>
+    <string name="vod_search_heading">"%1$s  %2$s"</string>
+    <string name="vod_xmb_search">Søg…</string>
+    <string name="vod_xmb_search_query">Søg: %1$s</string>
+    <string name="vod_xmb_search_section">%1$s (%2$s)</string>
+    <string name="vod_xmb_no_recordings">Ingen optagelser endnu. Hold OK nede på en kanal i live-TV for at optage den.</string>
+
+    <!-- Movies and series -->
+    <string name="vod_continue_watching">Fortsæt med at se</string>
+    <string name="vod_updating_movies">Opdaterer film…</string>
+    <string name="vod_updating_series">Opdaterer serier…</string>
+    <string name="vod_category">Kategori</string>
+    <string name="vod_category_pill">◀ %1$s</string>
+    <string name="vod_favourites_row">★ Favoritter</string>
+    <string name="vod_categories_header">KATEGORIER</string>
+    <string name="vod_director">Instruktør: %1$s</string>
+    <string name="vod_cast">Medvirkende: %1$s</string>
+    <string name="vod_btn_resume_from">"▶  Fortsæt fra %1$s"</string>
+    <string name="vod_btn_from_start">"↺  Fra begyndelsen"</string>
+    <string name="vod_btn_play">"▶  Afspil"</string>
+    <string name="vod_btn_choose_source">Vælg kilde</string>
+    <string name="vod_btn_favourited">"★  Favorit"</string>
+    <string name="vod_btn_favourite">"☆  Tilføj favorit"</string>
+    <string name="vod_btn_watched">"✓  Set"</string>
+    <string name="vod_btn_mark_watched">Markér som set</string>
+    <string name="vod_btn_resume_episode">"▶  Fortsæt S%1$d · E%2$d"</string>
+    <string name="vod_btn_play_episode">"▶  Afspil S%1$d · E%2$d"</string>
+    <string name="vod_btn_mark_episode_watched">Markér E%1$d som set</string>
+    <string name="vod_more_like_this">Mere som dette</string>
+    <string name="vod_loading_episodes">Indlæser afsnit…</string>
+    <string name="vod_season_tab">Sæson %1$d</string>
+    <string name="vod_episode_short">E%1$d</string>
+    <string name="vod_season_episode">S%1$d · E%2$d</string>
+    <string name="vod_episode_title">%1$s S%2$dE%3$d</string>
+    <string name="vod_menu_play_from_start">Afspil fra begyndelsen</string>
+    <string name="vod_menu_mark_unwatched">Markér som ikke set</string>
+    <plurals name="vod_seasons">
+        <item quantity="one">%d sæson</item>
+        <item quantity="other">%d sæsoner</item>
+    </plurals>
+
+    <!-- Recording: prompts and notices -->
+    <string name="vod_rec_starts_soon">Optagelse starter snart</string>
+    <string name="vod_rec_starts_soon_body">Optagelse af %1$s på %2$s starter om 1 minut. Dit login tillader én stream, så afspilningen stopper.</string>
+    <string name="vod_rec_record">Optag</string>
+    <string name="vod_rec_keep_watching">Fortsæt med at se</string>
+    <string name="vod_rec_stop_q">Stop optagelsen?</string>
+    <string name="vod_rec_stop_to_watch_body">Afspilning kræver din eneste forbindelse, så optagelsen af %1$s stopper. Stop optagelsen?</string>
+    <string name="vod_rec_keep_recording">Fortsæt optagelsen</string>
+    <string name="vod_rec_stop_recording">Stop optagelse</string>
+    <string name="vod_rec_record_channel_q">Optag %1$s?</string>
+    <string name="vod_rec_record_now_body">Optagelsen kræver din eneste forbindelse, så afspilningen stopper.</string>
+    <string name="vod_rec_notice_recording">Optager %1$s</string>
+    <string name="vod_rec_notice_no_free">Ingen ledig forbindelse: %1$s optages</string>
+    <string name="vod_rec_notice_scheduled">Planlagt %1$s, %2$s %3$s</string>
+    <string name="vod_rec_notice_watching_stopped">Optager %1$s — afspilningen stoppede</string>
+    <string name="vod_rec_notice_only_connection">Optagelsen af %1$s bruger din eneste forbindelse</string>
+    <string name="vod_rec_notice_no_usb">Optagelse mislykkedes: Intet USB-drev fundet</string>
+    <string name="vod_rec_notice_title_reason">%1$s: %2$s</string>
+
+    <!-- Recording: notification -->
+    <string name="vod_rec_channel_name">Optagelse</string>
+    <string name="sync_channel_name">Playlisteopdateringer</string>
+    <string name="sync_notification">Opdaterer playlister…</string>
+    <string name="vod_rec_notification_starting">Starter en optagelse</string>
+    <string name="vod_rec_notification_one">Optager %1$s</string>
+    <plurals name="vod_rec_notification_many">
+        <item quantity="one">Optager %1$d program</item>
+        <item quantity="other">Optager %1$d programmer</item>
+    </plurals>
+
+    <!-- Recording: list -->
+    <string name="vod_rec_status_scheduled">Planlagt</string>
+    <string name="vod_rec_status_recording">Optager · slutter %1$s</string>
+    <string name="vod_rec_status_saving">Gemmer fra TV-arkivet · %1$s</string>
+    <string name="vod_rec_resume_q">Download af %1$s blev afbrudt. Fortsæt?</string>
+    <string name="vod_rec_resume">Fortsæt download</string>
+    <string name="vod_rec_not_now">Ikke nu</string>
+    <string name="vod_rec_reason_cant_resume">Stoppet — udbyderen kan ikke genoptage denne download</string>
+    <string name="vod_rec_status_stopped">Stoppet</string>
+    <string name="vod_rec_status_failed">Mislykket</string>
+    <string name="vod_rec_reason_app_closed">Stoppet — appen blev lukket</string>
+    <string name="vod_rec_reason_missed">Oversprunget — enheden var slukket</string>
+    <string name="vod_rec_reason_skipped">Oversprunget — du så TV</string>
+    <string name="vod_rec_reason_channel_gone">Kanalen findes ikke længere i playlisten</string>
+    <string name="vod_rec_reason_no_connection">Ingen ledig forbindelse</string>
+    <string name="vod_rec_reason_cant_start">Mislykket — optagelsen kunne ikke starte</string>
+    <string name="vod_rec_reason_no_usb">Mislykket — intet USB-drev fundet</string>
+    <string name="vod_rec_reason_stream_lost">Stoppet — stream mistet</string>
+    <string name="vod_rec_reason_second_stream">Mislykket — udbyderen afviste en anden stream</string>
+    <string name="vod_rec_reason_storage_full">Stoppet — lageret er fuldt</string>
+    <string name="vod_rec_reason_drm">Denne kanal bruger DRM (%1$s) og kan ikke optages</string>
+    <string name="vod_rec_reason_unsupported">Denne kanal kan ikke optages (%1$s)</string>
+    <string name="vod_rec_reason_no_start">Mislykket — kanalen startede ikke</string>
+    <string name="vod_rec_reason_no_start_http">Mislykket — kanalen startede ikke (HTTP %1$s)</string>
+    <string name="vod_rec_reason_cant_save">Mislykket — kunne ikke gemme på %1$s: %2$s</string>
+    <string name="vod_rec_store_internal">internt lager</string>
+    <string name="vod_rec_store_usb">USB-drevet</string>
+    <string name="vod_rec_store_smb">netværksdrevet</string>
+    <string name="vod_rec_delete_q">Slet %1$s?</string>
+    <string name="vod_rec_delete">Slet</string>
+    <string name="vod_rec_play">Afspil</string>
+    <string name="vod_rec_cancel_recording">Annuller optagelse</string>
+    <string name="vod_rec_none_guide">Ingen optagelser endnu. Hold OK nede på en kanal i guiden for at optage den.</string>
+
+    <!-- Recording: settings -->
+    <string name="vod_rec_title">Optagelse</string>
+    <string name="vod_rec_switch_expl">Optag livekanaler fra guiden (hold OK nede på en kanal)</string>
+    <string name="vod_rec_save_to">Gem på</string>
+    <string name="vod_rec_save_to_expl">Hvor nye optagelser gemmes</string>
+    <string name="vod_rec_store_internal_title">Internt lager</string>
+    <string name="vod_rec_store_smb_title">Netværksdrev</string>
+    <string name="vod_rec_usb">USB-drev</string>
+    <string name="vod_rec_usb_none">USB-drev (intet fundet)</string>
+    <string name="vod_rec_usb_expl">Hvilket drev optagelser gemmes på</string>
+    <string name="vod_rec_plug_usb">Tilslut først et USB-drev</string>
+    <string name="vod_rec_not_set">Ikke indstillet</string>
+    <string name="vod_rec_server">Server</string>
+    <string name="vod_rec_server_expl">Navn eller adresse, f.eks. nas eller 192.168.1.20</string>
+    <string name="vod_rec_share">Delt mappe</string>
+    <string name="vod_rec_share_expl">Den delte mappes navn på serveren</string>
+    <string name="vod_rec_folder">Mappe</string>
+    <string name="vod_rec_folder_expl">Inde i den delte mappe. Tomt = øverste niveau</string>
+    <string name="vod_rec_folder_top">Øverst i den delte mappe</string>
+    <string name="vod_rec_username">Brugernavn</string>
+    <string name="vod_rec_username_expl">Tomt = gæst</string>
+    <string name="vod_rec_guest">Gæst</string>
+    <string name="vod_rec_password">Adgangskode</string>
+    <string name="vod_rec_password_expl">Gemmes krypteret på enheden, ikke i sikkerhedskopier</string>
+    <string name="vod_rec_test">Test</string>
+    <string name="vod_rec_test_expl">Skriver og fjerner en lille fil</string>
+    <string name="vod_rec_testing">Tester…</string>
+    <string name="vod_rec_test_failed">Mislykket: %1$s</string>
+    <string name="vod_rec_free_space_title">Ledig plads</string>
+    <string name="vod_rec_free_space_expl">Hvor optagelser gemmes</string>
+    <string name="vod_rec_free_unknown">Ukendt ledig plads</string>
+    <string name="vod_rec_free_space">Ca. %1$s GB ledig ≈ %2$s HD</string>
+    <string name="vod_rec_start_early">Start tidligere</string>
+    <string name="vod_rec_start_early_expl">Guidens tider kan afvige. Planlagte optagelser starter så meget tidligere</string>
+    <string name="vod_rec_end_late">Slut senere</string>
+    <string name="vod_rec_end_late_expl">…og slutter så meget senere</string>
+    <string name="vod_rec_keep_awake">Hold enheden vågen under optagelse</string>
+    <string name="vod_rec_keep_awake_expl">Forhindrer enheden i at gå i dvale eller slå Wi-Fi fra under optagelse</string>
+    <string name="vod_rec_before_title">Før du optager</string>
+    <string name="vod_rec_info">At optage én kanal, mens du ser en anden, kræver to forbindelser hos din udbyder. Xtream-login oplyser appen om grænsen. Det gør M3U-playlister ikke. Små enheder har begrænset plads: En Chromecast med Google TV har ca. 4 GB ledig, svarende til ca. 2 timers HD. Brug USB eller et netværksdrev for mere plads. Optagelser på enheden eller USB-drevet fjernes, hvis du afinstallerer appen.</string>
+    <string name="vod_rec_off_title">Slå optagelse fra?</string>
+    <string name="vod_rec_off_body">Planlagte optagelser annulleres, og igangværende optagelser stopper. Dine optagelser beholdes.</string>
+    <string name="vod_rec_turn_off">Slå fra</string>
+
+    <!-- Files and logo packs -->
+    <string name="vod_files_internal">Internt lager</string>
+    <string name="vod_files_usb">USB</string>
+    <string name="vod_files_choose_manager">Vælg en filhåndtering</string>
+    <string name="vod_pack_no_space">Ikke nok plads til at importere denne pakke</string>
+    <string name="vod_pack_no_images">Ingen billeder i ZIP-filen</string>
+    <string name="vod_pack_unreadable">ZIP-filen kunne ikke læses</string>
+    <string name="vod_search_later">Senere</string>
+    <string name="vod_search_no_programmes">Ingen programmer fundet</string>
+    <string name="vod_search_on_now">Sendes nu</string>
+    <string name="vod_stremio_no_stream">Ingen afspilbar stream: Tilføjelserne tilbyder kun torrents eller intet til denne titel</string>
+    <string name="vod_external_none">Ingen app på enheden kan afspille dette</string>
+    <string name="vod_skip_intro">Spring intro over</string>
+    <string name="vod_next_episode">Næste afsnit</string>
+    <string name="vod_trending">Populært lige nu</string>
+    <string name="vod_recently_added">Senest tilføjet</string>
+    <string name="vod_rec_notice_scheduled_over">Planlagt %1$s, %2$s %3$s. Den overlapper flere optagelser, end playlisten tillader på samme tid.</string>
+    <string name="vod_rule_title">Serier og nøgleord</string>
+    <string name="vod_rule_expl">Optager hvert nyt afsnit af en serie eller alle programmer med dine ord i titlen</string>
+    <string name="vod_rule_add">Tilføj et nøgleord</string>
+    <string name="vod_rule_hint">Ord i programmets titel</string>
+    <string name="vod_rule_this_channel">Kun denne kanal</string>
+    <string name="vod_rule_any_channel">Alle kanaler</string>
+    <string name="vod_rule_all_categories">Alle kategorier</string>
+    <string name="vod_rule_categories">Valgte kategorier: %1$d</string>
+    <string name="vod_rule_pick">Søg i disse kategorier</string>
+    <string name="vod_rule_delete">Stop optagelse af dette</string>
+    <string name="vod_rule_saved">%1$s: Nye afsnit optages. Planlagt nu: %2$d</string>
+    <string name="vod_rec_h_scheduled">Planlagt</string>
+    <string name="vod_rec_h_recorded">Optaget</string>
+    <string name="vod_rec_over_limit">Overlapper flere optagelser, end playlisten tillader på samme tid</string>
+    <string name="vod_rec_change_times">Skift tider</string>
+    <string name="vod_rec_start_earlier">Start 5 min. tidligere</string>
+    <string name="vod_rec_start_later">Start 5 min. senere</string>
+    <string name="vod_rec_end_earlier">Slut 5 min. tidligere</string>
+    <string name="vod_rec_end_later">Slut 5 min. senere</string>
+    <string name="vod_rec_browse">Gennemse</string>
+    <string name="vod_rec_browse_expl">Vælg det delte drev og mappen på serveren. Udfyld først server og login</string>
+    <string name="vod_rec_use_folder">Brug denne mappe</string>
+    <string name="vod_rec_up">Et niveau op</string>
+    <string name="vod_rec_none_here">Ingen mapper her</string>
+    <string name="vod_rec_looking">Søger…</string>
+    <string name="vod_see_more">Se mere</string>
+</resources>

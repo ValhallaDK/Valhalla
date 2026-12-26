@@ -9,24 +9,38 @@ import android.os.LocaleList
 import java.util.Locale
 
 /**
- * The app's language: the TV's by default, or one picked in Settings. Android 13+ keeps it as the system's per-app
+ * The app's language: Danish by default, or one picked in Settings. Android 13+ keeps it as the system's per-app
  * language (also settable in the TV's own app settings); older Android keeps it here and applies it to the app's and
  * the activity's contexts.
  */
 object AppLanguage {
     /** Offered in Settings, after "System default". Each is shown in its own language. */
-    val TAGS = listOf("en", "fr", "es", "pl", "nl", "de", "it", "pt", "tr", "ro", "el", "sv", "sq", "ja")
+    val TAGS = listOf("da", "en", "fr", "es", "pl", "nl", "de", "it", "pt", "tr", "ro", "el", "sv", "sq", "ja")
 
     private const val PREFS = "app_language"
     private const val KEY = "tag"
+    private const val DEFAULT_TAG = "da"
+    private const val INITIALIZED_KEY = "default_locale_initialized"
 
     /** "" = the TV's language. */
     fun get(ctx: Context): String =
         if (Build.VERSION.SDK_INT >= 33) ctx.getSystemService(LocaleManager::class.java).applicationLocales.toLanguageTags()
-        else ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, "").orEmpty()
+        else ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, DEFAULT_TAG).orEmpty()
+
+    /** Choose Danish once on Android 13+, preserving non-empty user choices. */
+    fun initializeDefault(ctx: Context) {
+        if (Build.VERSION.SDK_INT < 33) return
+        val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        if (prefs.getBoolean(INITIALIZED_KEY, false)) return
+        val manager = ctx.getSystemService(LocaleManager::class.java) ?: return
+        if (manager.applicationLocales.isEmpty) manager.applicationLocales = LocaleList.forLanguageTags(DEFAULT_TAG)
+        prefs.edit().putBoolean(INITIALIZED_KEY, true).apply()
+    }
 
     fun set(activity: Activity, tag: String) {
         if (Build.VERSION.SDK_INT >= 33) {
+            // Keep an explicit System default (empty tag) on later starts too.
+            activity.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(INITIALIZED_KEY, true).apply()
             // The system stores it and recreates the activity.
             activity.getSystemService(LocaleManager::class.java).applicationLocales =
                 if (tag.isEmpty()) LocaleList.getEmptyLocaleList() else LocaleList.forLanguageTags(tag)

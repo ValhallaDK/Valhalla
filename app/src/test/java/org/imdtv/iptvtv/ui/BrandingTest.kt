@@ -16,7 +16,7 @@ import java.util.Locale
 class BrandingTest {
     @Test fun welcomeAndCrashStringsUseTheForkName() {
         val app = RuntimeEnvironment.getApplication()
-        val languages = listOf("en", "de", "el", "es", "fr", "it", "ja", "nl", "pl", "pt", "ro", "sq", "sv", "tr")
+        val languages = listOf("da", "en", "de", "el", "es", "fr", "it", "ja", "nl", "pl", "pt", "ro", "sq", "sv", "tr")
         for (language in languages) {
             val config = Configuration(app.resources.configuration).apply {
                 setLocale(Locale.forLanguageTag(language))

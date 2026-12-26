@@ -1,0 +1,7 @@
+<resources>
+    
+    <!-- Shown only when the app crashed within 30 s of starting last time (#69). -->
+    <string name="crash_title">ValhallaTV stoppede under opstart. Kopiér oplysningerne nedenfor til et problem på GitHub.</string>
+    <string name="crash_copy">Kopiér</string>
+    <string name="crash_open_anyway">Åbn alligevel</string>
+</resources>

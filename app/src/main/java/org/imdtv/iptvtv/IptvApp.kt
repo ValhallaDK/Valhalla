@@ -16,6 +16,7 @@ class IptvApp : Application(), coil.ImageLoaderFactory {
 
     override fun onCreate() {
         super.onCreate()
+        org.imdtv.iptvtv.ui.AppLanguage.initializeDefault(this)
         org.imdtv.iptvtv.data.support.CrashReport.install(this)
         container = AppContainer(this)
         org.imdtv.iptvtv.data.net.LenientTls.forPlayer()

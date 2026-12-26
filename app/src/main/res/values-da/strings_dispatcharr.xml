@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="dis_blocked">Dispatcharrs netværksindstillinger blokerer dette TV (Indstillinger › Netværksadgang › M3U/EPG)</string>
+    <string name="dis_key_refused">Dispatcharr-serveren afviste API-nøglen</string>
+    <string name="dis_no_recordings">Denne Dispatcharr-bruger har ikke tilladelse til at administrere optagelser</string>
+    <string name="dis_unreachable">Kan ikke oprette forbindelse til Dispatcharr-serveren</string>
+    <string name="dis_key_hint">Kræves til optagelser på serveren. Opret en i Dispatcharr: din bruger › API-nøgle.</string>
+    <string name="dis_ready">Klar: Serveren optager kanaler fra denne playliste. Kanaler fra andre playlister optages på denne enhed.</string>
+    <string name="dis_box_records">Optagelser fra denne playliste sker på denne enhed. Tilføj en API-nøgle for at optage på serveren</string>
+    <string name="dis_gone">Optagelsen findes ikke længere på serveren</string>
+    <string name="dis_stopped_server">Stoppet på serveren</string>
+    <string name="dis_failed_server">Mislykkedes på serveren</string>
+    <string name="dis_save_anyway">Gem alligevel</string>
+    <string name="dis_api_key">API-nøgle (valgfri)</string>
+</resources>
