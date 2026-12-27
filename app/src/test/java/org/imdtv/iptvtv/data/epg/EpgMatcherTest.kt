@@ -328,4 +328,30 @@ class EpgMatcherTest {
         assertEquals(EpgLinkEntity(c, own, "cricket.own", manual = false, fillSourceId = open, fillXmltvId = "Sky.Sports.Cricket.uk"), link(c))
         assertEquals(setOf("Sky.Sports.Cricket.uk"), m.wanted(p)(listOf("Sky.Sports.Cricket.uk" to "Sky Sports Cricket", "rai1.it" to "Rai 1"))) // and the import keeps its programmes
     }
+    @Test fun repeatedNamesKeepDistinctIdsAndManualLinksAcrossRefreshes() = runTest {
+        val s = source(0)
+        xmltv(s, "dr1.dk", "DR1")
+        xmltv(s, "dr2.dk", "DR2")
+        val a = channel("a", "DK: DR1 HD", "dr1.dk")
+        val b = channel("b", "DK: DR1 HD", "dr1.dk")
+        val c = channel("c", "DK: DR1 HD", "dr2.dk")
+        val d = channel("d", "DK: DR1 HD", "dr1.dk")
+        db.epgDao().upsertLinks(listOf(EpgLinkEntity(d, s, "dr2.dk", manual = true)))
+        val matcher = EpgMatcher(db)
+        repeat(2) {
+            matcher.rematch(p, borrow = false)
+            assertEquals("dr1.dk", link(a)?.xmltvId)
+            assertEquals("dr1.dk", link(b)?.xmltvId)
+            assertEquals("dr2.dk", link(c)?.xmltvId)
+            assertEquals(EpgLinkEntity(d, s, "dr2.dk", manual = true), link(d))
+        }
+        db.epgDao().deleteChannels(s)
+        xmltv(s, "dr2.dk", "DR2")
+        matcher.rematch(p, borrow = false)
+        assertNull(link(a))
+        assertNull(link(b))
+        assertEquals("dr2.dk", link(c)?.xmltvId)
+        assertEquals(EpgLinkEntity(d, s, "dr2.dk", manual = true), link(d))
+    }
+
 }

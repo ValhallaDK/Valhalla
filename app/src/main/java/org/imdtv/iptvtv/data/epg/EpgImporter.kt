@@ -114,21 +114,23 @@ class EpgImporter(
                         channels += EpgChannelEntity(source.id, c.id, n, simpleNormalise(n), c.icon)
                     }
                 },
-                onProgramme = { p ->
-                    if (p.stop > latest) latest = p.stop
-                    // At the first programme every channel has been read (XMLTV lists them first): only those a shown channel may use.
+                // Filter before decoding the programme body. Unused programmes still count towards the feed's end time.
+                acceptProgramme = { channel, start, stop ->
+                    if (stop > latest) latest = stop
+                    // At the first valid programme every channel has normally been read (XMLTV lists them first).
                     if (keep == null && wanted != null && channels.isNotEmpty()) keep = wanted(channels.map { it.xmltvId to it.displayName })
                         .also { Log.i(TAG, "${logUrl(source.url)}: ${it.size} of ${channels.distinctBy { c -> c.xmltvId }.size} channels may be shown") }
-                    if ((keep === ALL || keep?.contains(p.channelId) != false) && p.stop >= minOf(from, archiveFrom[p.channelId] ?: from) && p.start <= to) {
-                        if (p.categories.isNotEmpty()) known.getOrPut(p.categories) { org.imdtv.iptvtv.data.repo.programmeGenre(p.categories) }
-                            ?.let { genres.getOrPut(p.channelId) { IntArray(org.imdtv.iptvtv.data.repo.Genre.entries.size) }[it.ordinal]++ }
-                        batch += ProgrammeEntity(
-                            sourceId = source.id, epgChannelKey = ProgrammeEntity.key(source.id, p.channelId),
-                            start = p.start, stop = p.stop, title = p.title, desc = p.desc,
-                            episodeNum = p.episodeNum, icon = p.icon, gen = gen, ageRating = p.ageRating,
-                        )
-                        if (batch.size >= batchSize) { sink(ArrayList(batch)); stored += batch.size; batch.clear() }
-                    }
+                    (keep === ALL || keep?.contains(channel) != false) && stop >= minOf(from, archiveFrom[channel] ?: from) && start <= to
+                },
+                onProgramme = { p ->
+                    if (p.categories.isNotEmpty()) known.getOrPut(p.categories) { org.imdtv.iptvtv.data.repo.programmeGenre(p.categories) }
+                        ?.let { genres.getOrPut(p.channelId) { IntArray(org.imdtv.iptvtv.data.repo.Genre.entries.size) }[it.ordinal]++ }
+                    batch += ProgrammeEntity(
+                        sourceId = source.id, epgChannelKey = ProgrammeEntity.key(source.id, p.channelId),
+                        start = p.start, stop = p.stop, title = p.title, desc = p.desc,
+                        episodeNum = p.episodeNum, icon = p.icon, gen = gen, ageRating = p.ageRating,
+                    )
+                    if (batch.size >= batchSize) { sink(ArrayList(batch)); stored += batch.size; batch.clear() }
                 },
             )
             if (batch.isNotEmpty()) { sink(ArrayList(batch)); stored += batch.size }

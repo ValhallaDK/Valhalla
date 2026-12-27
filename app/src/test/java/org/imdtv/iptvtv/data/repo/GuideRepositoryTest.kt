@@ -83,4 +83,24 @@ class GuideRepositoryTest {
         assertEquals("Mine", rows[a.id]?.single()?.title)
         assertEquals("Theirs", rows[o.id]?.single()?.title)
     }
+    @Test fun missingGuideFallbackIsLoadedInOneBatch() = runTest {
+        val s = db.epgDao().insertSource(EpgSourceEntity(providerId = p, url = "u", priority = 0))
+        val a = channel("a")
+        val b = channel("b")
+        val c = channel("c")
+        db.epgDao().upsertLinks(listOf(EpgLinkEntity(a.id, s, "x", manual = false)))
+        prog(s, "x", 0, 60, "TV Avisen")
+        var calls = 0
+        val rows = GuideRepository(db, nameGuideBatch = { missing ->
+            calls++
+            assertEquals(setOf(b.id, c.id), missing.map { it.id }.toSet())
+            mapOf(b.id to "Event")
+        }).programmes(listOf(a, b, c), 0, 60 * min)
+        assertEquals(1, calls)
+        assertEquals("TV Avisen", rows[a.id]?.single()?.title)
+        assertEquals("Event", rows[b.id]?.first()?.title)
+        assertEquals(true, rows[b.id]?.first()?.fromName)
+        assertEquals(null, rows[c.id])
+    }
+
 }

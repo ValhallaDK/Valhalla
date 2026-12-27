@@ -1,5 +1,7 @@
 package org.imdtv.iptvtv.data.repo
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.imdtv.iptvtv.data.db.AppDatabase
 import org.imdtv.iptvtv.data.db.ChannelEntity
 import org.imdtv.iptvtv.data.db.ProgrammeEntity
@@ -33,18 +35,22 @@ fun eventTitle(name: String): String? = nameGuideTitle(name).takeIf { EVENT_HINT
 fun fillIn(main: List<GuideProgramme>, fill: List<GuideProgramme>): List<GuideProgramme> {
     if (fill.isEmpty()) return main.sortedBy { it.start }
     fun overlap(a: GuideProgramme, b: GuideProgramme) = minOf(a.stop, b.stop) - maxOf(a.start, b.start)
+    val pictures = fill.filter { it.icon != null }
     val pictured = main.map { p ->
         if (p.icon != null) p
-        else fill.filter { it.icon != null }.maxByOrNull { overlap(p, it) }?.takeIf { overlap(p, it) * 2 >= p.stop - p.start }?.let { p.copy(icon = it.icon) } ?: p
+        else pictures.maxByOrNull { overlap(p, it) }?.takeIf { overlap(p, it) * 2 >= p.stop - p.start }?.let { p.copy(icon = it.icon) } ?: p
     }
     return (pictured + fill.filter { f -> main.none { overlap(it, f) > 0 } }).sortedBy { it.start }
 }
 
 class GuideRepository(private val db: AppDatabase,
+                      /** Batch fallback avoids one settings/provider database lookup for every unmatched channel. */
+                      private val nameGuideBatch: (suspend (List<ChannelEntity>) -> Map<Long, String>)? = null,
                       /** A channel without guide data shown with its name as the programme, or null for none. */
                       private val nameGuide: suspend (ChannelEntity) -> String? = { null }) {
     /** Programmes overlapping [from, to) per channel id, in start order. Unlinked channels are absent. */
-    suspend fun programmes(channels: List<ChannelEntity>, from: Long, to: Long): Map<Long, List<GuideProgramme>> {
+    suspend fun programmes(channels: List<ChannelEntity>, from: Long, to: Long): Map<Long, List<GuideProgramme>> = withContext(Dispatchers.Default) {
+        if (channels.isEmpty()) return@withContext emptyMap()
         val links = channels.map { it.id }.chunked(SQL_CHUNK).flatMap { db.epgDao().linksFor(it) }.associateBy { it.channelId }
         // Each channel's own playlist: Favourites hold other playlists' channels too.
         val sources = channels.map { it.providerId }.distinct().flatMap { db.epgDao().sources(it) }.associateBy { it.id }
@@ -59,26 +65,41 @@ class GuideRepository(private val db: AppDatabase,
             val s = sources[l.fillSourceId ?: return@mapNotNull null] ?: return@mapNotNull null
             c.id to (ProgrammeEntity.key(s.id, l.fillXmltvId ?: return@mapNotNull null) to effectiveOffsetMinutes(c, s) * MIN)
         }.toMap()
-        if (offsets.isEmpty()) return withNames(channels, emptyMap(), from, to)
+        if (offsets.isEmpty()) return@withContext withNames(channels, emptyMap(), from, to)
         val slack = (offsets.values + fills.values).maxOf { kotlin.math.abs(it.second) }
         val byKey = (offsets.values + fills.values).map { it.first }.distinct().chunked(SQL_CHUNK)
             .flatMap { db.programmeDao().window(it, from - slack, to + slack) }
             .groupBy { it.epgChannelKey }
-        fun of(ko: Pair<String, Long>?) = ko?.let { (key, off) ->
-            byKey[key].orEmpty().map { GuideProgramme(it.title, it.desc, it.episodeNum, it.start + off, it.stop + off, it.ageRating, icon = it.icon) }
-                .filter { it.stop > from && it.start < to }
+        // SD, HD and UHD copies frequently share the same EPG key and offset. Convert/fill the schedule only once.
+        val converted = HashMap<Pair<String, Long>, List<GuideProgramme>>()
+        fun of(ko: Pair<String, Long>?) = ko?.let { k ->
+            converted.getOrPut(k) {
+                val (key, off) = k
+                byKey[key].orEmpty().asSequence().filter { it.stop + off > from && it.start + off < to }
+                    .map { GuideProgramme(it.title, it.desc, it.episodeNum, it.start + off, it.stop + off, it.ageRating, icon = it.icon) }.toList()
+            }
         }.orEmpty()
-        return withNames(channels, offsets.mapValues { (id, ko) -> fillIn(of(ko), of(fills[id])) }, from, to)
+        val schedules = HashMap<Pair<Pair<String, Long>, Pair<String, Long>?>, List<GuideProgramme>>()
+        val found = offsets.mapValues { (id, ko) ->
+            val fill = fills[id]
+            schedules.getOrPut(ko to fill) { fillIn(of(ko), of(fill)) }
+        }
+        withNames(channels, found, from, to)
     }
 
     /** Channels with nothing in the window that use their name as guide: one programme per day, so the header has a title. */
     private suspend fun withNames(channels: List<ChannelEntity>, found: Map<Long, List<GuideProgramme>>, from: Long, to: Long): Map<Long, List<GuideProgramme>> {
-        val extra = channels.filter { found[it.id].isNullOrEmpty() }.mapNotNull { ch ->
-            val title = nameGuide(ch) ?: return@mapNotNull null
-            val day0 = java.util.Calendar.getInstance().apply { timeInMillis = from; set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0); set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0) }.timeInMillis
-            ch.id to generateSequence(day0) { it + DAY }.takeWhile { it < to }.map { GuideProgramme(title, null, null, it, it + DAY, fromName = true) }.toList()
+        val missing = channels.filter { found[it.id].isNullOrEmpty() }
+        if (missing.isEmpty()) return found
+        val titles = nameGuideBatch?.invoke(missing) ?: missing.mapNotNull { ch ->
+            nameGuide(ch)?.let { ch.id to it }
+        }.toMap()
+        if (titles.isEmpty()) return found
+        val day0 = java.util.Calendar.getInstance().apply { timeInMillis = from; set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0); set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0) }.timeInMillis
+        val extra = titles.mapValues { (_, title) ->
+            generateSequence(day0) { it + DAY }.takeWhile { it < to }.map { GuideProgramme(title, null, null, it, it + DAY, fromName = true) }.toList()
         }
-        return if (extra.isEmpty()) found else found + extra
+        return found + extra
     }
 
     private companion object { const val MIN = 60_000L; const val DAY = 24 * 60 * MIN }

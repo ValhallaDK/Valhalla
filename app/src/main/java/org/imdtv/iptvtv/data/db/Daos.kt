@@ -531,6 +531,8 @@ interface EpgDao {
     fun observeGuideVersion(): Flow<Long>
     @Query("DELETE FROM epg_link WHERE manual = 0 AND channelId IN (SELECT id FROM channel WHERE providerId = :providerId)")
     suspend fun deleteAutoLinks(providerId: Long)
+    @Query("DELETE FROM epg_link WHERE manual = 0 AND channelId IN (:ids)")
+    suspend fun deleteAutoLinksFor(ids: List<Long>)
     @Query("DELETE FROM epg_link WHERE manual = 0") suspend fun deleteAllAutoLinks()
     @Query("DELETE FROM epg_channel") suspend fun deleteAllChannels()
     @Query("UPDATE epg_source SET lastStatus = :status WHERE id = :id") suspend fun setStatus(id: Long, status: String?)

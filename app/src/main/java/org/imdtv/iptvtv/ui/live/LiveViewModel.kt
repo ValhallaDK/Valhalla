@@ -76,11 +76,18 @@ data class GuidePos(val channelId: Long?, val index: Int, val offset: Int)
 @OptIn(ExperimentalCoroutinesApi::class)
 class LiveViewModel(app: Application) : AndroidViewModel(app) {
     private val c = (app as IptvApp).container
-    private val guide = GuideRepository(c.db) { ch ->
-        val s = c.settings.settings.first() // not the properties below: this can run while the view model is still being built
-        val name = ch.displayName(org.imdtv.iptvtv.data.catalogue.channelStrip(c.db.providerDao().get(ch.providerId)?.nameStrip, s.removeNameSymbols, s.capitaliseNames))
-        if (nameGuideKey(ch) in s.nameGuideChannels) nameGuideTitle(name) else if (s.nameGuideAuto) eventTitle(name) else null
-    }
+    private val guide = GuideRepository(c.db, nameGuideBatch = { missing ->
+        val s = c.settings.settings.first() // once per loaded window, not per channel
+        val candidates = missing.filter { s.nameGuideAuto || nameGuideKey(it) in s.nameGuideChannels }
+        val strips = candidates.map { it.providerId }.distinct().associateWith { id ->
+            org.imdtv.iptvtv.data.catalogue.channelStrip(c.db.providerDao().get(id)?.nameStrip, s.removeNameSymbols, s.capitaliseNames)
+        }
+        candidates.mapNotNull { ch ->
+            val name = ch.displayName(strips.getValue(ch.providerId))
+            val title = if (nameGuideKey(ch) in s.nameGuideChannels) nameGuideTitle(name) else eventTitle(name)
+            title?.let { ch.id to it }
+        }.toMap()
+    })
     private val railRepo = RailRepository(c.db, c.settings.settings.map { it.favouritesPerPlaylist }.distinctUntilChanged())
     val player get() = c.playerManager
 
