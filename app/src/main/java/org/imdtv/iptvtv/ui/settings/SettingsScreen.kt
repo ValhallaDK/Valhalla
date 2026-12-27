@@ -219,7 +219,7 @@ fun SettingsScreen(vm: SettingsViewModel, onAddPlaylist: () -> Unit, onEditPlayl
         Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(32.dp)) {
             // Scrolls: Xcube's short frame clipped the last group (About).
             Column(Modifier.width(260.dp).glass().padding(if (LocalGlassBackdrop.current != null) 12.dp else 0.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                settingsGroups(s.theme.hasHome).forEach { g ->
+                settingsGroups(s.theme.hasHome || s.theme == org.imdtv.iptvtv.data.settings.ThemeId.CELESTIAL_Q).forEach { g ->
                     FocusBox(
                         onClick = { runCatching { rowsFocus.requestFocus() } },
                         modifier = if (g == group) Modifier.focusRequester(groupFocus) else Modifier,

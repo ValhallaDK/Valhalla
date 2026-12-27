@@ -39,6 +39,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
@@ -593,6 +594,28 @@ class LiveViewModel(app: Application) : AndroidViewModel(app) {
     /** Home: the favourite live channels of the active playlist. */
     val favouriteChannels: StateFlow<List<ChannelEntity>> = providerId.flatMapLatest { railRepo.channels(it, org.imdtv.iptvtv.data.repo.RailEntry.Favourites) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /** Radar is active only on Home, after the first frames. Recheck local EPG every five minutes or on guide/settings changes. */
+    val homeRadar: StateFlow<org.imdtv.iptvtv.data.repo.RadarFeed> = provider.map { it?.id }.distinctUntilChanged().flatMapLatest { id ->
+        if (id == null) flowOf(org.imdtv.iptvtv.data.repo.RadarFeed(ready = true))
+        else combine(
+            c.settings.settings.map { org.imdtv.iptvtv.data.repo.RadarOptions.from(it) }.distinctUntilChanged(),
+            now.map { it / 300_000L }.distinctUntilChanged(),
+            favouriteChannels.map { rows -> rows.filter { it.providerId == id }.map { it.id }.toSet() }.distinctUntilChanged(),
+            recents.map { rows -> rows.filter { it.providerId == id }.map { it.id } }.distinctUntilChanged(),
+            c.db.epgDao().observeGuideVersion(),
+        ) { opts, _, favs, recent, _ -> Triple(opts, favs, recent) }
+            .mapLatest { (opts, favs, recent) ->
+                if (!opts.enabled) org.imdtv.iptvtv.data.repo.RadarFeed(ready = true) else {
+                    delay(900)
+                    val picks = try {
+                        org.imdtv.iptvtv.data.repo.RadarRepository(c.db).recommendations(id, System.currentTimeMillis(), favs, recent, opts)
+                    } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                      catch (e: Exception) { android.util.Log.w("ValhallaRadar", "Local recommendations unavailable", e); emptyList() }
+                    org.imdtv.iptvtv.data.repo.RadarFeed(picks, ready = true)
+                }
+            }.onStart { emit(org.imdtv.iptvtv.data.repo.RadarFeed()) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(stopTimeoutMillis = 0, replayExpirationMillis = 0), org.imdtv.iptvtv.data.repo.RadarFeed())
 
     /** Home › Sport On Now: the channels of the active playlist's visible live categories named like "Sport" (as the naijaping fork). */
     // Eagerly, from app start: worked out only when Home opened, a cold start showed Home before its sport row (user, 18 Dec).

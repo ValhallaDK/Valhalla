@@ -49,6 +49,7 @@ class SettingsRepository(private val prefs: DataStore<Preferences>) {
     private val homeHidden = stringPreferencesKey("home_hidden")
     private val homeOn = booleanPreferencesKey("home_on")
     private val homeOrder = stringPreferencesKey("home_order")
+    private val radarInterests = androidx.datastore.preferences.core.stringSetPreferencesKey("radar_interests")
     private val seenThemes = androidx.datastore.preferences.core.stringSetPreferencesKey("seen_themes")
     private val sportsTab = booleanPreferencesKey("sports_tab")
     private val vodTabs = booleanPreferencesKey("vod_tabs")
@@ -234,6 +235,7 @@ class SettingsRepository(private val prefs: DataStore<Preferences>) {
             homeOn = this[homeOn] ?: d.homeOn,
             homeHidden = this[homeHidden]?.split(',')?.filter { it.isNotEmpty() }?.toSet().orEmpty(),
             homeOrder = this[homeOrder]?.split(',')?.filter { it.isNotEmpty() }.orEmpty(),
+            radarInterests = this[radarInterests].orEmpty(),
             seenThemes = this[seenThemes].orEmpty(),
             sportsTab = this[sportsTab] ?: d.sportsTab, vodTabs = this[vodTabs] ?: d.vodTabs, vodAllOneList = this[vodAllOneList] ?: d.vodAllOneList, vodTidyTitles = this[vodTidyTitles] ?: d.vodTidyTitles, playlistOrder = this[playlistOrder] ?: d.playlistOrder, vodRecentlyAdded = this[vodRecentlyAdded] ?: d.vodRecentlyAdded, vodTrending = this[vodTrending] ?: d.vodTrending, vodAutoLibrary = this[vodAutoLibrary] ?: d.vodAutoLibrary, vodAutoLibraryAll = this[vodAutoLibraryAll] ?: d.vodAutoLibraryAll, spoilerFree = this[spoilerFree] ?: d.spoilerFree, sportsReminders = this[sportsReminders] ?: d.sportsReminders, matchFrameRate = this[matchFrameRate] ?: d.matchFrameRate, homeLive = this[homeLive] ?: d.homeLive, homeVod = this[homeVod] ?: d.homeVod, nameGuideAuto = this[nameGuideAuto] ?: d.nameGuideAuto, nameGuideChannels = this[nameGuideChannels] ?: d.nameGuideChannels, sports = this[sports]?.let { it + (d.sports - (this[sportsKnown] ?: SPORTS_0_7)) } ?: d.sports, sportsSport = this[sportsSport] ?: d.sportsSport,
             sportsLeagues = this[sportsLeagues] ?: d.sportsLeagues, sportsTeams = this[sportsTeams] ?: d.sportsTeams,
@@ -377,6 +379,7 @@ class SettingsRepository(private val prefs: DataStore<Preferences>) {
         this[homeHidden] = s.homeHidden.joinToString(",")
         this[homeOn] = s.homeOn
         this[homeOrder] = s.homeOrder.joinToString(",")
+        this[radarInterests] = s.radarInterests
         this[seenThemes] = s.seenThemes
         this[sportsTab] = s.sportsTab; this[vodTabs] = s.vodTabs; this[vodAllOneList] = s.vodAllOneList; this[vodTidyTitles] = s.vodTidyTitles; this[playlistOrder] = s.playlistOrder; this[vodRecentlyAdded] = s.vodRecentlyAdded; this[vodTrending] = s.vodTrending; this[vodAutoLibrary] = s.vodAutoLibrary; this[vodAutoLibraryAll] = s.vodAutoLibraryAll; this[spoilerFree] = s.spoilerFree; this[sportsReminders] = s.sportsReminders; this[matchFrameRate] = s.matchFrameRate; this[homeLive] = s.homeLive; this[homeVod] = s.homeVod; this[nameGuideAuto] = s.nameGuideAuto; this[nameGuideChannels] = s.nameGuideChannels; this[sports] = s.sports; this[sportsKnown] = AppSettings().sports; this[sportsSport] = s.sportsSport
         this[sportsLeagues] = s.sportsLeagues; this[sportsTeams] = s.sportsTeams; this[sportsPreviewFade] = s.sportsPreviewFade; this[sportsTeamResults] = s.sportsTeamResults; this[sportsFocusPreview] = s.sportsFocusPreview

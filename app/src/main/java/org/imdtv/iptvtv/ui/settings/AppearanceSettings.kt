@@ -179,6 +179,14 @@ fun TopMenuRows(vm: SettingsViewModel, first: FocusRequester) {
 @Composable
 fun HomeRows(vm: SettingsViewModel, first: FocusRequester) {
     val s by vm.settings.collectAsState()
+    // Celestial Q has a separate Home layout. Don't expose switches for rows that layout never uses.
+    if (s.theme == ThemeId.CELESTIAL_Q) {
+        SwitchRow(stringResource(R.string.home_row_radar), stringResource(R.string.set_a_home_row_expl), "radar" !in s.homeHidden, Modifier.focusRequester(first)) { on ->
+            vm.update { it.copy(homeHidden = if (on) it.homeHidden - "radar" else it.homeHidden + "radar") }
+        }
+        if ("radar" !in s.homeHidden) RadarInterestRows(vm, s)
+        return
+    }
     val order = org.imdtv.iptvtv.data.settings.homeRowOrder(s.homeOrder)
     val titles = org.imdtv.iptvtv.data.settings.HOME_ROWS.toMap()
     val names = order.map { stringResource(titles.getValue(it)) }
@@ -193,11 +201,22 @@ fun HomeRows(vm: SettingsViewModel, first: FocusRequester) {
             }
             if (key in order) ChoiceRow(stringResource(R.string.set_a_top_position), stringResource(R.string.set_a_home_position_expl, i + 1, order.size), order.indices.toList(), i,
                 { n -> "${n + 1}  ${names[n]}" }) { to -> vm.update { it.copy(homeOrder = org.imdtv.iptvtv.data.settings.moveHomeRow(it.homeOrder, key, to)) } }
+            if (key == "radar" && key !in s.homeHidden) RadarInterestRows(vm, s)
         }
     }
     // Home's preview follows the guide's Autoplay on Scroll: the same switch, shown here too so it can be found.
     SettingsHeading(R.string.set_h_playing)
     SwitchRow(stringResource(R.string.set_b_autoplay_title), stringResource(R.string.set_b_autoplay_expl), s.autoplayOnScroll) { on -> vm.update { it.copy(autoplayOnScroll = on) } }
+}
+
+@Composable
+private fun RadarInterestRows(vm: SettingsViewModel, s: AppSettings) {
+    SettingsHeading(R.string.radar_preferences)
+    for (topic in org.imdtv.iptvtv.data.repo.RadarTopic.entries) {
+        SwitchRow(stringResource(topic.titleRes), stringResource(R.string.radar_preference_expl), topic.name in s.radarInterests) { on ->
+            vm.update { it.copy(radarInterests = if (on) it.radarInterests + topic.name else it.radarInterests - topic.name) }
+        }
+    }
 }
 
 /** Appearance › Date and time. */

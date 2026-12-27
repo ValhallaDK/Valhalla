@@ -52,6 +52,14 @@ The mock-ups use fictitious Danish channels and programmes; they are illustrativ
 - Next: profile startup and first guide load, database queries, image memory, scrolling/zapping latency and release build size on actual Chromecast hardware before choosing further optimizations.
 - Future: smart zapping, profiles, improved remote controls, and optional direct recordings (below). A YouTube news section is an idea only; do not implement until the user asks.
 
+## Valhalla Radar — Home recommendations
+
+- A personalised Home row (default first; freely reordered or hidden under Home settings, fixed first or hidden in Celestial Q) with programmes on now and starting within two hours. Live cards play the channel, upcoming cards offer record/remind via the guide menu.
+- Optional Danish/English topic preferences (news, history, documentary, nature/science, sport, films/series, entertainment, family); all off means automatic. Recent channels and favourites are local, weaker hints alongside selected interests, programme text and channel genre. Explain the recommendation on each card.
+- Restrict to the active playlist, visible/unlocked channels with EPG links, and respect parental rating/unrated settings. Deduplicate identical broadcasts, reject expired/name-only programmes, and reserve room for upcoming suggestions.
+- Run only while Home is open, asynchronously after startup, with at most 360 channel schedules for two hours and a five-minute refresh cadence (also guide/settings changes). No external recommendation service, new network calls or viewing-history database. This is a lightweight heuristic, not a generative AI model; actual relevance depends on guide metadata.
+- Persist the interest preferences in local settings and backups. Test ranking, duplicates, parental restrictions, candidate query and settings; verify focus and throughput on physical Chromecast.
+
 ## Phase 3 — Direct Google Drive recordings
 
 - Optional Google authorization, preferably limited app-created-file access (drive.file) where officially supported. No Google account needed to use ordinary playback or local recording.

@@ -150,6 +150,25 @@ abstract class ChannelDao {
               WHERE ch.providerId = :providerId AND ch.hidden = 0 AND (c.id IS NULL OR c.hidden = 0)""")
     abstract suspend fun shownForGuide(providerId: Long): List<ChannelEntity>
 
+    /** Radar: an indexed, bounded pool. Only visible, unlocked channels with real links; favorites and Denmark first. */
+    @Query("""
+        SELECT ch.*, coalesce(c.customName, c.name) AS categoryName, c.country AS country,
+               (SELECT e.genre FROM epg_channel e WHERE e.sourceId = l.sourceId AND e.xmltvId = l.xmltvId
+                    AND e.genre IS NOT NULL LIMIT 1) AS guideGenre
+        FROM channel ch LEFT JOIN category c ON c.id = ch.categoryId
+        JOIN epg_link l ON l.channelId = ch.id AND l.xmltvId <> ''
+        WHERE ch.providerId = :providerId AND ch.hidden = 0 AND ch.mergedInto IS NULL AND ch.parentalLock = 0
+          AND coalesce(c.hidden, 0) = 0 AND coalesce(c.parentalLock, 0) = 0
+        ORDER BY CASE
+          WHEN ch.id IN (SELECT itemId FROM favourite WHERE providerId = :providerId AND kind = 'LIVE') THEN 0
+          WHEN ch.id IN (SELECT channelId FROM recent_channel WHERE providerId = :providerId) THEN 1
+          WHEN c.country = 'DK' AND c.id IN (:preferredCategories) THEN 2
+          WHEN c.id IN (:preferredCategories) THEN 3 WHEN c.country = 'DK' THEN 4 ELSE 5 END,
+          c.sortOrder, coalesce(ch.customNumber, ch.number) IS NULL, coalesce(ch.customNumber, ch.number), ch.id
+        LIMIT :limit
+    """)
+    abstract suspend fun radarChannels(providerId: Long, preferredCategories: List<Long>, limit: Int): List<org.imdtv.iptvtv.data.repo.RadarChannel>
+
     /** Home › Sport On Now: channels of [providerId]'s visible, unlocked live categories named like "Sport" (from the naijaping fork). */
     @Query("""SELECT ch.* FROM channel ch JOIN category c ON c.id = ch.categoryId
               WHERE ch.providerId = :providerId AND c.kind = 'LIVE' AND c.hidden = 0 AND c.parentalLock = 0 AND lower(c.name) LIKE '%sport%'

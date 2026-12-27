@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_row_radar">Valhalla Radar · Recommended for you</string>
+    <string name="radar_preferences">Radar interests (all off = automatic)</string>
+    <string name="radar_preference_expl">Prioritise this subject in Radar. Recommendations stay on this device.</string>
+    <string name="radar_topic_news">News</string>
+    <string name="radar_topic_history">History</string>
+    <string name="radar_topic_documentary">Documentaries</string>
+    <string name="radar_topic_nature">Nature and science</string>
+    <string name="radar_topic_sport">Sport</string>
+    <string name="radar_topic_movies">Films and series</string>
+    <string name="radar_topic_entertainment">Entertainment</string>
+    <string name="radar_topic_family">Family</string>
+    <string name="radar_reason_interest">Your interest</string>
+    <string name="radar_reason_favourite">Favourite</string>
+    <string name="radar_reason_recent">Recently watched</string>
+    <string name="radar_reason_similar">Based on your channels</string>
+    <string name="radar_reason_discovery">Discover</string>
+    <string name="radar_live">On now</string>
+    <string name="radar_empty">Radar will recommend programmes once the TV guide has data.</string>
+    <string name="radar_soon">Starts %1$s</string>
+    <string name="radar_expired">This programme has ended.</string>
+</resources>

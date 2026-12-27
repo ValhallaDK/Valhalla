@@ -1,6 +1,10 @@
 package org.imdtv.iptvtv.ui.celestialq
 
 import org.imdtv.iptvtv.ui.live.heroProgrammes
+import org.imdtv.iptvtv.data.repo.RadarPick
+import org.imdtv.iptvtv.data.repo.RadarOptions
+import org.imdtv.iptvtv.ui.live.GuideState
+import org.imdtv.iptvtv.ui.live.GuideMenu
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -324,23 +328,27 @@ private fun QHome(live: LiveViewModel, vod: VodViewModel, nav: QNav, onOpen: (Vo
     val strip by live.strip.collectAsState()
     val logoSource by live.logoSource.collectAsState()
     val now by live.now.collectAsState()
+    val settings by live.settings.collectAsState()
+    val radarFeed by live.homeRadar.collectAsState()
+    val opts = remember(settings) { RadarOptions.from(settings) }
+    val radar = remember(radarFeed, now, opts) { radarFeed.picks.filter { opts.enabled && it.programme.stop > now && opts.permits(it.programme) } }
+    val radarEmpty = opts.enabled && radarFeed.ready && radar.isEmpty()
+    val menus = remember(live) { GuideState(live, 0, androidx.compose.foundation.lazy.LazyListState(), false, previews = false) }
+    GuideMenus(live, menus)
+    val radarKey = { pick: RadarPick -> "radar:${pick.channel.id}:${pick.programme.start}" }
     var hero by remember { mutableStateOf<Any?>(null) }
     val first = remember { FocusRequester() }
     val loaded = movies != null && series != null
     // The card opened last (user, 15 Dec: Back always landed on the first card), else the first one.
     val back = remember { live.qHomeKey }
-    // Something must hold focus: the first card, else (nothing watched yet) the menu.
-    LaunchedEffect(loaded) {
-        if (!loaded) return@LaunchedEffect
-        androidx.compose.runtime.withFrameNanos { }
-        if (runCatching { first.requestFocus() }.isFailure) runCatching { nav.menuFocus.requestFocus() }
-    }
+    var touched by remember { mutableStateOf(false) }
     (hero as? VodItem)?.let { item -> LaunchedEffect(item.detailKey) { kotlinx.coroutines.delay(500); vod.loadDetail(item) } }
-    Box(Modifier.fillMaxSize().qBackground()) {
+    Box(Modifier.fillMaxSize().onPreviewKeyEvent { if (it.type == KeyEventType.KeyDown) touched = true; false }.qBackground()) {
         Box(Modifier.padding(start = QCOL).fillMaxSize().clipToBounds()) {
             val h = hero
             val (title, desc) = when (h) {
                 is VodItem -> h.name to details[h.detailKey]?.plot
+                is RadarPick -> h.programme.title to (h.channel.displayName(strip) + " · " + org.imdtv.iptvtv.ui.clockTime(h.programme.start) + (h.programme.desc?.let { "\n$it" } ?: ""))
                 is ChannelEntity -> h.displayName(strip) to recentProgs[h.id]?.firstOrNull { it.start <= now && now < it.stop }?.let { p -> p.title + (p.desc?.let { "\n$it" } ?: "") }
                 else -> null to null
             }
@@ -353,18 +361,57 @@ private fun QHome(live: LiveViewModel, vod: VodViewModel, nav: QNav, onOpen: (Vo
                 movies?.takeIf { it.isNotEmpty() }?.let { R.string.q_home_movies to it },
                 series?.takeIf { it.isNotEmpty() }?.let { R.string.q_home_series to it },
             )
-            if (loaded && rows.isEmpty() && recents.isEmpty())
+            if (loaded && rows.isEmpty() && recents.isEmpty() && radar.isEmpty() && !radarEmpty)
                 Text(stringResource(R.string.q_home_empty), fontSize = 15.sp, color = Color.White, modifier = Modifier.padding(start = 20.dp, top = 200.dp, end = 40.dp))
             // Recent channels first (user, 15 Dec: on top, so Home never opens scrolled down to an empty-looking page).
-            val keyRows = listOfNotNull(recents.takeIf { it.isNotEmpty() }?.map { "c${it.id}" }) + rows.map { (_, items) -> items.map { "v${it.id}" } }
+            val keyRows = listOfNotNull(radar.takeIf { it.isNotEmpty() }?.map(radarKey), recents.takeIf { it.isNotEmpty() }?.map { "c${it.id}" }) + rows.map { (_, items) -> items.map { "v${it.id}" } }
             val target = back?.takeIf { k -> keyRows.any { k in it } } ?: keyRows.firstOrNull()?.firstOrNull()
             val targetRow = keyRows.indexOfFirst { target in it }.coerceAtLeast(0)
             fun rowState(r: Int) = keyRows.getOrNull(r)?.indexOf(target)?.takeIf { it >= 0 } ?: 0
             val col = androidx.compose.foundation.lazy.rememberLazyListState(targetRow)
+            // Radar is asynchronous; restore focus when it arrives only until the user moves the remote.
+            LaunchedEffect(loaded, target, targetRow) {
+                if (!loaded || touched) return@LaunchedEffect
+                if (keyRows.isNotEmpty()) col.scrollToItem(targetRow)
+                androidx.compose.runtime.withFrameNanos { }
+                if (runCatching { first.requestFocus() }.isFailure) runCatching { nav.menuFocus.requestFocus() }
+            }
             LazyColumn(Modifier.padding(top = 176.dp).fillMaxSize(), col, contentPadding = PaddingValues(bottom = 200.dp)) {
+                if (radar.isNotEmpty()) item(key = "radar") {
+                    QRowTitle(stringResource(R.string.home_row_radar))
+                    LazyRow(state = androidx.compose.foundation.lazy.rememberLazyListState(rowState(0)), horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(start = 16.dp, end = 40.dp, top = 6.dp, bottom = 6.dp)) {
+                        itemsIndexed(radar, key = { _, pick -> radarKey(pick) }) { _, pick ->
+                            val ch = pick.channel
+                            val programme = pick.programme
+                            val ctx = androidx.compose.ui.platform.LocalContext.current
+                            FocusBox(onClick = {
+                                live.qHomeKey = radarKey(pick)
+                                val at = System.currentTimeMillis()
+                                when {
+                                    programme.stop <= at -> android.widget.Toast.makeText(ctx, R.string.radar_expired, android.widget.Toast.LENGTH_SHORT).show()
+                                    programme.start > at -> menus.menu = GuideMenu.Programme(ch, programme)
+                                    else -> onChannel(ch)
+                                }
+                            }, onFocused = { hero = pick }, modifier = if (target == radarKey(pick)) Modifier.focusRequester(first) else Modifier) { f ->
+                                Column(Modifier.width(180.dp)) {
+                                    Box(Modifier.size(180.dp, 100.dp).clip(RoundedCornerShape(4.dp)).background(Color(0x33000000))
+                                        .border(2.dp, if (f) Color.White else Color(0x339CC4FF), RoundedCornerShape(4.dp))) {
+                                        val icon = programme.icon
+                                        if (icon != null) coil.compose.AsyncImage(icon, null, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                                        else ChannelLogo(ch, logoSource, Modifier.fillMaxSize().padding(14.dp))
+                                    }
+                                    Text(programme.title, fontSize = 12.sp, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+                                    val time = if (programme.start <= now) stringResource(R.string.radar_live) else stringResource(R.string.radar_soon, org.imdtv.iptvtv.ui.clockTime(programme.start))
+                                    Text(time + " · " + ch.displayName(strip), fontSize = 11.sp, color = LocalTheme.current.colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(stringResource(pick.reason.labelRes), fontSize = 10.sp, color = LocalTheme.current.colors.accent, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                    }
+                }
                 if (recents.isNotEmpty()) item(key = "channels") {
                     QRowTitle(stringResource(R.string.q_home_channels))
-                    LazyRow(state = androidx.compose.foundation.lazy.rememberLazyListState(rowState(0)), horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(start = 16.dp, end = 40.dp, top = 6.dp, bottom = 6.dp)) {
+                    LazyRow(state = androidx.compose.foundation.lazy.rememberLazyListState(rowState(if (radar.isNotEmpty()) 1 else 0)), horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(start = 16.dp, end = 40.dp, top = 6.dp, bottom = 6.dp)) {
                         itemsIndexed(recents, key = { _, it -> it.id }) { _, ch ->
                             FocusBox(onClick = { live.qHomeKey = "c${ch.id}"; onChannel(ch) }, onFocused = { hero = ch },
                                 modifier = if (target == "c${ch.id}") Modifier.focusRequester(first) else Modifier) { f ->
@@ -382,7 +429,7 @@ private fun QHome(live: LiveViewModel, vod: VodViewModel, nav: QNav, onOpen: (Vo
                 rows.forEachIndexed { r, (label, items) ->
                     item(key = label) {
                         QRowTitle(stringResource(label))
-                        val kr = r + if (recents.isNotEmpty()) 1 else 0
+                        val kr = r + (if (recents.isNotEmpty()) 1 else 0) + (if (radar.isNotEmpty()) 1 else 0)
                         LazyRow(state = androidx.compose.foundation.lazy.rememberLazyListState(rowState(kr)), horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(start = 16.dp, end = 40.dp, top = 6.dp, bottom = 6.dp)) {
                             itemsIndexed(items, key = { _, it -> it.id }) { _, item ->
                                 Poster(item, if (target == "v${item.id}") Modifier.focusRequester(first) else Modifier, progress = progressFraction(item, progress), height = 132.dp,
@@ -390,6 +437,10 @@ private fun QHome(live: LiveViewModel, vod: VodViewModel, nav: QNav, onOpen: (Vo
                             }
                         }
                     }
+                }
+                if (radarEmpty && loaded) item(key = "radar_empty") {
+                    QRowTitle(stringResource(R.string.home_row_radar))
+                    Text(stringResource(R.string.radar_empty), fontSize = 13.sp, color = LocalTheme.current.colors.muted, modifier = Modifier.padding(start = 20.dp, top = 6.dp, end = 32.dp))
                 }
             }
         }
