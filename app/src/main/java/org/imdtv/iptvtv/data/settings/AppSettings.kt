@@ -138,13 +138,17 @@ enum class LogoSize(@StringRes val labelRes: Int, val scale: Float) { MEDIUM(R.s
 enum class TopMenuStyle(@StringRes val labelRes: Int) { ICON_NAME(R.string.set_a_top_style_icon_name), NAME(R.string.set_a_top_style_name), ICON(R.string.set_a_top_style_icon) }
 /** Home's rows, in their order on the page: key and title. */
 val HOME_ROWS = listOf("radar" to R.string.home_row_radar, "movies" to R.string.home_row_movies, "series" to R.string.home_row_series, "favourites" to R.string.home_row_favourites,
-    "soon" to R.string.home_row_soon, "tonight" to R.string.home_row_tonight,
+    "soon" to R.string.home_row_soon_danish, "sport_soon" to R.string.home_row_sport_soon, "tonight" to R.string.home_row_tonight_danish,
     "sport" to R.string.home_row_sport, "upcoming" to R.string.home_row_upcoming, "recent" to R.string.home_row_recent, "multiview" to R.string.home_row_multiview)
 
-/** Home's content rows top to bottom: the saved order ([AppSettings.homeOrder]), unknown keys dropped and any missing row added at the end. */
+/** Home's content rows top to bottom: the saved order ([AppSettings.homeOrder]), unknown keys dropped; newly added sports rows are placed by the existing sports rows. */
 fun homeRowOrder(saved: List<String>): List<String> {
-    val all = listOf("radar", "sport", "upcoming", "favourites", "soon", "tonight", "recent", "movies", "series") // Radar first on the default Home
-    return saved.filter { it in all }.distinct() + all.filter { it !in saved }
+    val all = listOf("radar", "sport", "upcoming", "sport_soon", "soon", "favourites", "tonight", "recent", "movies", "series") // Radar first on the default Home
+    val order = (saved.filter { it in all }.distinct() + all.filter { it !in saved }).toMutableList()
+    // Existing custom orders keep their relative positions; newly added sports rows appear by Sport On Now, not at the very bottom.
+    if ("sport" in saved && "upcoming" !in saved) { order.remove("upcoming"); order.add(order.indexOf("sport") + 1, "upcoming") }
+    if (("sport" in saved || "upcoming" in saved) && "sport_soon" !in saved) { order.remove("sport_soon"); order.add(order.indexOf("upcoming") + 1, "sport_soon") }
+    return order
 }
 
 /** [key] moved to [to], swapping with the row that was there. */

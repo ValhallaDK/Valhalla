@@ -56,7 +56,6 @@ import org.imdtv.iptvtv.data.db.ChannelEntity
 import org.imdtv.iptvtv.data.model.Kind
 import org.imdtv.iptvtv.data.repo.GuideProgramme
 import org.imdtv.iptvtv.data.sports.Game
-import org.imdtv.iptvtv.data.sports.homeUpcomingGames
 import org.imdtv.iptvtv.data.sports.homeGameKey
 import org.imdtv.iptvtv.ui.dayDate
 import org.imdtv.iptvtv.ui.sports.Badge
@@ -131,6 +130,7 @@ fun HomeScreen(live: LiveViewModel, vod: VodViewModel, sports: org.imdtv.iptvtv.
     val settings by live.settings.collectAsState()
     val hidden = settings.homeHidden
     val radarFeed by live.homeRadar.collectAsState()
+    val tvSchedule by live.homeTvSchedule.collectAsState()
     val movies by remember { vod.continueWatchingOf(Kind.MOVIE) }.collectAsState(null)
     val series by remember { vod.continueWatchingOf(Kind.SERIES) }.collectAsState(null)
     val progress by vod.progress.collectAsState()
@@ -154,16 +154,8 @@ fun HomeScreen(live: LiveViewModel, vod: VodViewModel, sports: org.imdtv.iptvtv.
         if (!sportOn) emptyList() else sportChannels.mapNotNull { ch -> sportNow?.let { onNow(it, ch, now) }?.takeIf { isSportEvent(it, playing) }?.let { ch to it } }.take(20)
     }
 
-    // Only competitions explicitly followed by the user, across every sport (not just the last SportsHub tab).
-    val upcomingOn = "upcoming" !in hidden && settings.sportsTab && settings.sportsLeagues.isNotEmpty()
-    val followed = settings.sportsLeagues
-    val upcomingFeed by produceState(emptyList<Game>(), upcomingOn, followed) {
-        value = emptyList()
-        if (upcomingOn) sports.pollHomeUpcoming(followed) { value = it }
-    }
-    val upcoming = remember(upcomingOn, followed, upcomingFeed, now) {
-        if (upcomingOn) homeUpcomingGames(upcomingFeed, followed, now) else emptyList()
-    }
+    val upcoming = followedUpcomingGames(sports, settings, now)
+    val tvStarts = remember(tvSchedule, settings, now) { homeTvStartRows(tvSchedule, settings, now) }
 
     val radarOptions = remember(settings) { RadarOptions.from(settings) }
     val radar = remember(radarFeed, now, radarOptions) {
@@ -177,12 +169,8 @@ fun HomeScreen(live: LiveViewModel, vod: VodViewModel, sports: org.imdtv.iptvtv.
         favourites.takeIf { it.isNotEmpty() && "favourites" !in hidden }?.let { l -> HomeRow("favourites", R.string.home_row_favourites, l.map { it to onNow(progs, it, now) }) },
         sport.takeIf { it.isNotEmpty() }?.let { l -> HomeRow("sport", R.string.home_row_sport, l) },
         upcoming.takeIf { it.isNotEmpty() }?.let { HomeRow("upcoming", R.string.home_row_upcoming, matches = it) },
-        // From the guide already loaded for these two rows' channels.
-        startingIn(progs, favourites + recents, now + 1, now + HOUR).takeIf { it.isNotEmpty() && "soon" !in hidden }?.let { l -> HomeRow("soon", R.string.home_row_soon, l.map { it.ch to it.p }, later = true) },
-        evening(now).let { (from, until) -> startingIn(progs, favourites + recents, maxOf(from, now + HOUR), until) }.takeIf { it.isNotEmpty() && "tonight" !in hidden }
-            ?.let { l -> HomeRow("tonight", R.string.home_row_tonight, l.map { it.ch to it.p }, later = true) },
         recents.takeIf { it.isNotEmpty() && "recent" !in hidden }?.let { l -> HomeRow("recent", R.string.home_row_recent, l.map { it to onNow(progs, it, now) }) },
-    ).let { built -> val order = org.imdtv.iptvtv.data.settings.homeRowOrder(settings.homeOrder); built.sortedBy { order.indexOf(it.key) } }
+    ).plus(tvStarts.map { row -> HomeRow(row.key, row.title, row.picks.map { it.ch to it.p }, later = true) }).let { built -> val order = org.imdtv.iptvtv.data.settings.homeRowOrder(settings.homeOrder); built.sortedBy { order.indexOf(it.key) } }
     val multi = "multiview" !in hidden
     // OK on a programme still to come offers Record and Remind me, as in the guide.
     val menus = remember(live) { org.imdtv.iptvtv.ui.live.GuideState(live, 0, androidx.compose.foundation.lazy.LazyListState(), false, previews = false) }
@@ -343,7 +331,7 @@ private fun HomeHero(hero: Any?, ch: ChannelEntity?, progs: Map<Long, List<Guide
 
 /** Scheduled game from a followed competition, not a TV programme; its date/time is local. */
 @Composable
-private fun UpcomingGameCard(game: Game, modifier: Modifier, onFocused: () -> Unit, onClick: () -> Unit) {
+internal fun UpcomingGameCard(game: Game, modifier: Modifier, onFocused: () -> Unit, onClick: () -> Unit) {
     FocusBox(onClick = onClick, onFocused = onFocused, modifier = modifier) { focused ->
         val colors = LocalTheme.current.colors
         val fg = if (focused) colors.onFocus else Color.White
@@ -365,7 +353,7 @@ private fun UpcomingGameCard(game: Game, modifier: Modifier, onFocused: () -> Un
 
 /** A channel on Home: its logo on a glass tile, then its name, the programme on now and how far through it is. */
 @Composable
-private fun ChannelCard(ch: ChannelEntity, p: GuideProgramme?, now: Long, name: String, logoSource: List<org.imdtv.iptvtv.data.settings.LogoKind>, modifier: Modifier,
+internal fun ChannelCard(ch: ChannelEntity, p: GuideProgramme?, now: Long, name: String, logoSource: List<org.imdtv.iptvtv.data.settings.LogoKind>, modifier: Modifier,
                         note: String? = null, onFocused: () -> Unit, onClick: () -> Unit) {
     FocusBox(onClick = onClick, onFocused = onFocused, modifier = modifier) { f ->
         Column(Modifier.width(196.dp)) {

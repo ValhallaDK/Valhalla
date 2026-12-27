@@ -169,6 +169,16 @@ abstract class ChannelDao {
     """)
     abstract suspend fun radarChannels(providerId: Long, preferredCategories: List<Long>, limit: Int): List<org.imdtv.iptvtv.data.repo.RadarChannel>
 
+    /** Home's regional and sport schedules: slim candidates with real guide links only. */
+    @Query("""SELECT ch.id, ch.name, c.name AS category, c.country,
+             (SELECT e.genre FROM epg_channel e WHERE e.sourceId = l.sourceId AND e.xmltvId = l.xmltvId AND e.genre IS NOT NULL LIMIT 1) AS guideGenre
+           FROM channel ch LEFT JOIN category c ON c.id = ch.categoryId
+           JOIN epg_link l ON l.channelId = ch.id AND l.xmltvId <> ''
+           WHERE ch.providerId = :providerId AND ch.hidden = 0 AND ch.mergedInto IS NULL AND ch.parentalLock = 0
+             AND coalesce(c.hidden, 0) = 0 AND coalesce(c.parentalLock, 0) = 0
+           ORDER BY c.sortOrder, coalesce(ch.customNumber, ch.number) IS NULL, coalesce(ch.customNumber, ch.number), ch.id""")
+    abstract fun observeHomeScheduleRows(providerId: Long): Flow<List<org.imdtv.iptvtv.data.repo.AutoRow>>
+
     /** Home › Sport On Now: channels of [providerId]'s visible, unlocked live categories named like "Sport" (from the naijaping fork). */
     @Query("""SELECT ch.* FROM channel ch JOIN category c ON c.id = ch.categoryId
               WHERE ch.providerId = :providerId AND c.kind = 'LIVE' AND c.hidden = 0 AND c.parentalLock = 0 AND lower(c.name) LIKE '%sport%'

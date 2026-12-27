@@ -3,6 +3,15 @@ package org.imdtv.iptvtv.ui.celestialq
 import org.imdtv.iptvtv.ui.live.heroProgrammes
 import org.imdtv.iptvtv.data.repo.RadarPick
 import org.imdtv.iptvtv.data.repo.RadarOptions
+import org.imdtv.iptvtv.data.search.GuideHit
+import org.imdtv.iptvtv.data.sports.Game
+import org.imdtv.iptvtv.data.sports.homeGameKey
+import org.imdtv.iptvtv.ui.home.ChannelCard
+import org.imdtv.iptvtv.ui.home.UpcomingGameCard
+import org.imdtv.iptvtv.ui.home.followedUpcomingGames
+import org.imdtv.iptvtv.ui.home.homeTvStartRows
+import org.imdtv.iptvtv.ui.sports.SportsViewModel
+import org.imdtv.iptvtv.ui.sports.raceTitle
 import org.imdtv.iptvtv.ui.live.GuideState
 import org.imdtv.iptvtv.ui.live.GuideMenu
 import androidx.annotation.StringRes
@@ -152,8 +161,8 @@ fun QFrame(nav: QNav, live: LiveViewModel, content: @Composable () -> Unit) {
 
 /** Live TV: Home or the guide (Catch-Up TV is the guide on its Catch-up category). */
 @Composable
-fun QLiveScreen(live: LiveViewModel, vod: VodViewModel, nav: QNav, onFullScreen: (ChannelEntity) -> Unit, onOpen: (VodItem) -> Unit) {
-    if (live.qHome) QHome(live, vod, nav, onOpen, onFullScreen) else QGuide(live, nav, onFullScreen)
+fun QLiveScreen(live: LiveViewModel, vod: VodViewModel, sports: SportsViewModel, nav: QNav, onFullScreen: (ChannelEntity) -> Unit, onOpen: (VodItem) -> Unit, onMatch: (Game) -> Unit) {
+    if (live.qHome) QHome(live, vod, sports, nav, onOpen, onFullScreen, onMatch) else QGuide(live, nav, onFullScreen)
 }
 
 /**
@@ -318,7 +327,7 @@ private fun QHero(vm: LiveViewModel, modifier: Modifier) {
 
 /** Reference: celestial-q-home-sky-q.jpg. The focused title's backdrop and description on top; Continue watching and recent channels below. */
 @Composable
-private fun QHome(live: LiveViewModel, vod: VodViewModel, nav: QNav, onOpen: (VodItem) -> Unit, onChannel: (ChannelEntity) -> Unit) {
+private fun QHome(live: LiveViewModel, vod: VodViewModel, sports: SportsViewModel, nav: QNav, onOpen: (VodItem) -> Unit, onChannel: (ChannelEntity) -> Unit, onMatch: (Game) -> Unit) {
     val movies by remember { vod.continueWatchingOf(Kind.MOVIE) }.collectAsState(null)
     val series by remember { vod.continueWatchingOf(Kind.SERIES) }.collectAsState(null)
     val recents by live.recents.collectAsState()
@@ -330,6 +339,11 @@ private fun QHome(live: LiveViewModel, vod: VodViewModel, nav: QNav, onOpen: (Vo
     val now by live.now.collectAsState()
     val settings by live.settings.collectAsState()
     val radarFeed by live.homeRadar.collectAsState()
+    val tvSchedule by live.homeTvSchedule.collectAsState()
+    val tvStarts = remember(tvSchedule, settings, now) { homeTvStartRows(tvSchedule, settings, now) }
+    val matches = followedUpcomingGames(sports, settings, now)
+    fun tvKey(row: String, pick: GuideHit) = "$row:${pick.ch.id}:${pick.p.start}"
+    fun gameKey(game: Game) = "upcoming:${homeGameKey(game)}"
     val opts = remember(settings) { RadarOptions.from(settings) }
     val radar = remember(radarFeed, now, opts) { radarFeed.picks.filter { opts.enabled && it.programme.stop > now && opts.permits(it.programme) } }
     val radarEmpty = opts.enabled && radarFeed.ready && radar.isEmpty()
@@ -348,6 +362,8 @@ private fun QHome(live: LiveViewModel, vod: VodViewModel, nav: QNav, onOpen: (Vo
             val h = hero
             val (title, desc) = when (h) {
                 is VodItem -> h.name to details[h.detailKey]?.plot
+                is GuideHit -> h.p.title to (clockTime(h.p.start) + " · " + h.ch.displayName(strip) + (h.p.desc?.let { "\n$it" } ?: ""))
+                is Game -> (if (h.race != null) raceTitle(h) else h.home.name + " – " + h.away.name) to (h.leagueName + " · " + dayDate(h.start) + " · " + clockTime(h.start))
                 is RadarPick -> h.programme.title to (h.channel.displayName(strip) + " · " + org.imdtv.iptvtv.ui.clockTime(h.programme.start) + (h.programme.desc?.let { "\n$it" } ?: ""))
                 is ChannelEntity -> h.displayName(strip) to recentProgs[h.id]?.firstOrNull { it.start <= now && now < it.stop }?.let { p -> p.title + (p.desc?.let { "\n$it" } ?: "") }
                 else -> null to null
@@ -361,10 +377,12 @@ private fun QHome(live: LiveViewModel, vod: VodViewModel, nav: QNav, onOpen: (Vo
                 movies?.takeIf { it.isNotEmpty() }?.let { R.string.q_home_movies to it },
                 series?.takeIf { it.isNotEmpty() }?.let { R.string.q_home_series to it },
             )
-            if (loaded && rows.isEmpty() && recents.isEmpty() && radar.isEmpty() && !radarEmpty)
+            if (loaded && rows.isEmpty() && recents.isEmpty() && radar.isEmpty() && matches.isEmpty() && tvStarts.isEmpty() && !radarEmpty)
                 Text(stringResource(R.string.q_home_empty), fontSize = 15.sp, color = Color.White, modifier = Modifier.padding(start = 20.dp, top = 200.dp, end = 40.dp))
             // Recent channels first (user, 15 Dec: on top, so Home never opens scrolled down to an empty-looking page).
-            val keyRows = listOfNotNull(radar.takeIf { it.isNotEmpty() }?.map(radarKey), recents.takeIf { it.isNotEmpty() }?.map { "c${it.id}" }) + rows.map { (_, items) -> items.map { "v${it.id}" } }
+            val keyRows = listOfNotNull(radar.takeIf { it.isNotEmpty() }?.map(radarKey), matches.takeIf { it.isNotEmpty() }?.map(::gameKey)) +
+                tvStarts.map { row -> row.picks.map { tvKey(row.key, it) } } +
+                listOfNotNull(recents.takeIf { it.isNotEmpty() }?.map { "c${it.id}" }) + rows.map { (_, items) -> items.map { "v${it.id}" } }
             val target = back?.takeIf { k -> keyRows.any { k in it } } ?: keyRows.firstOrNull()?.firstOrNull()
             val targetRow = keyRows.indexOfFirst { target in it }.coerceAtLeast(0)
             fun rowState(r: Int) = keyRows.getOrNull(r)?.indexOf(target)?.takeIf { it >= 0 } ?: 0
@@ -409,9 +427,39 @@ private fun QHome(live: LiveViewModel, vod: VodViewModel, nav: QNav, onOpen: (Vo
                         }
                     }
                 }
+                if (matches.isNotEmpty()) item(key = "upcoming") {
+                    QRowTitle(stringResource(R.string.home_row_upcoming))
+                    val kr = keyRows.indexOfFirst { gameKey(matches.first()) in it }.coerceAtLeast(0)
+                    LazyRow(state = androidx.compose.foundation.lazy.rememberLazyListState(rowState(kr)), horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(start = 16.dp, end = 40.dp, top = 6.dp, bottom = 6.dp)) {
+                        itemsIndexed(matches, key = { _, game -> gameKey(game) }) { _, game ->
+                            UpcomingGameCard(game, if (target == gameKey(game)) Modifier.focusRequester(first) else Modifier,
+                                onFocused = { hero = game }, onClick = { live.qHomeKey = gameKey(game); onMatch(game) })
+                        }
+                    }
+                }
+                tvStarts.forEach { row -> item(key = row.key) {
+                    QRowTitle(stringResource(row.title))
+                    val kr = keyRows.indexOfFirst { tvKey(row.key, row.picks.first()) in it }.coerceAtLeast(0)
+                    LazyRow(state = androidx.compose.foundation.lazy.rememberLazyListState(rowState(kr)), horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(start = 16.dp, end = 40.dp, top = 6.dp, bottom = 6.dp)) {
+                        itemsIndexed(row.picks, key = { _, pick -> tvKey(row.key, pick) }) { _, pick ->
+                            val ctx = androidx.compose.ui.platform.LocalContext.current
+                            ChannelCard(pick.ch, pick.p, now, clockTime(pick.p.start) + " · " + pick.ch.displayName(strip), logoSource,
+                                if (target == tvKey(row.key, pick)) Modifier.focusRequester(first) else Modifier,
+                                onFocused = { hero = pick }) {
+                                live.qHomeKey = tvKey(row.key, pick)
+                                val at = System.currentTimeMillis()
+                                when {
+                                    pick.p.stop <= at -> android.widget.Toast.makeText(ctx, R.string.radar_expired, android.widget.Toast.LENGTH_SHORT).show()
+                                    pick.p.start > at -> menus.menu = GuideMenu.Programme(pick.ch, pick.p)
+                                    else -> onChannel(pick.ch)
+                                }
+                            }
+                        }
+                    }
+                } }
                 if (recents.isNotEmpty()) item(key = "channels") {
                     QRowTitle(stringResource(R.string.q_home_channels))
-                    LazyRow(state = androidx.compose.foundation.lazy.rememberLazyListState(rowState(if (radar.isNotEmpty()) 1 else 0)), horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(start = 16.dp, end = 40.dp, top = 6.dp, bottom = 6.dp)) {
+                    LazyRow(state = androidx.compose.foundation.lazy.rememberLazyListState(rowState(keyRows.indexOfFirst { "c${recents.first().id}" in it }.coerceAtLeast(0))), horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(start = 16.dp, end = 40.dp, top = 6.dp, bottom = 6.dp)) {
                         itemsIndexed(recents, key = { _, it -> it.id }) { _, ch ->
                             FocusBox(onClick = { live.qHomeKey = "c${ch.id}"; onChannel(ch) }, onFocused = { hero = ch },
                                 modifier = if (target == "c${ch.id}") Modifier.focusRequester(first) else Modifier) { f ->
@@ -429,7 +477,7 @@ private fun QHome(live: LiveViewModel, vod: VodViewModel, nav: QNav, onOpen: (Vo
                 rows.forEachIndexed { r, (label, items) ->
                     item(key = label) {
                         QRowTitle(stringResource(label))
-                        val kr = r + (if (recents.isNotEmpty()) 1 else 0) + (if (radar.isNotEmpty()) 1 else 0)
+                        val kr = keyRows.indexOfFirst { "v${items.first().id}" in it }.coerceAtLeast(0)
                         LazyRow(state = androidx.compose.foundation.lazy.rememberLazyListState(rowState(kr)), horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(start = 16.dp, end = 40.dp, top = 6.dp, bottom = 6.dp)) {
                             itemsIndexed(items, key = { _, it -> it.id }) { _, item ->
                                 Poster(item, if (target == "v${item.id}") Modifier.focusRequester(first) else Modifier, progress = progressFraction(item, progress), height = 132.dp,

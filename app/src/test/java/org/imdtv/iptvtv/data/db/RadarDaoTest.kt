@@ -1,6 +1,7 @@
 package org.imdtv.iptvtv.data.db
 
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.flow.first
 import org.imdtv.iptvtv.data.model.Kind
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -35,6 +36,7 @@ class RadarDaoTest {
             if (it.name == "No guide") EpgLinkEntity.noGuide(it.id) else EpgLinkEntity(it.id, source, it.name, false)
         })
         assertEquals(listOf("DR1", "World"), db.channelDao().radarChannels(p, emptyList(), 10).map { it.channel.name })
+        assertEquals(listOf("DR1", "World"), db.channelDao().observeHomeScheduleRows(p).first().map { it.name })
         assertEquals(listOf("DR1"), db.channelDao().radarChannels(p, emptyList(), 1).map { it.channel.name })
         val world = channels.first { it.name == "World" }
         db.recentDao().record(p, world.id, 100L)

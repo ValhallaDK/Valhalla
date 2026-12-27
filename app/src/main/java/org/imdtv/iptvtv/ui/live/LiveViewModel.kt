@@ -617,6 +617,24 @@ class LiveViewModel(app: Application) : AndroidViewModel(app) {
             }.onStart { emit(org.imdtv.iptvtv.data.repo.RadarFeed()) }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(stopTimeoutMillis = 0, replayExpirationMillis = 0), org.imdtv.iptvtv.data.repo.RadarFeed())
 
+    /** Home's Danish and sport starters: revise a bounded local EPG pool when its data or settings change, at most every five minutes. */
+    internal val homeTvSchedule: StateFlow<org.imdtv.iptvtv.data.repo.HomeTvSchedule> = providerId.flatMapLatest { id ->
+        combine(
+            c.db.channelDao().observeHomeScheduleRows(id).distinctUntilChanged(),
+            c.settings.settings.map { org.imdtv.iptvtv.data.repo.HomeTvScheduleOptions.from(it) }.distinctUntilChanged(),
+            now.map { it / 300_000L }.distinctUntilChanged(),
+            c.db.epgDao().observeGuideVersion(),
+        ) { rows, opts, _, _ -> rows to opts }.mapLatest { (rows, opts) ->
+            if (!opts.enabled) org.imdtv.iptvtv.data.repo.HomeTvSchedule() else {
+                delay(500)
+                try {
+                    org.imdtv.iptvtv.data.repo.HomeTvScheduleRepository(c.db).load(rows, opts, System.currentTimeMillis())
+                } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                  catch (e: Exception) { android.util.Log.w("ValhallaHome", "Local schedule unavailable", e); org.imdtv.iptvtv.data.repo.HomeTvSchedule() }
+            }
+        }.onStart { emit(org.imdtv.iptvtv.data.repo.HomeTvSchedule()) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(stopTimeoutMillis = 0, replayExpirationMillis = 0), org.imdtv.iptvtv.data.repo.HomeTvSchedule())
+
     /** Home › Sport On Now: the channels of the active playlist's visible live categories named like "Sport" (as the naijaping fork). */
     // Eagerly, from app start: worked out only when Home opened, a cold start showed Home before its sport row (user, 18 Dec).
     val homeSportChannels: StateFlow<List<ChannelEntity>> = providerId.mapLatest { p -> p?.let { c.db.channelDao().sportChannels(it, 300) }.orEmpty() }
