@@ -1,9 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Static Valhalla V, centered in Android 12's 192dp safe circle on a 288dp canvas. -->
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="288dp" android:height="288dp"
-    android:viewportWidth="288" android:viewportHeight="288">
-    <path android:fillColor="#C8A474" android:pathData="M78,84 L114,84 L144,160 L174,84 L210,84 L144,209 Z"/>
-    <path android:fillColor="#89623B" android:pathData="M78,84 L114,84 L144,160 L144,209 Z"/>
-    <path android:fillColor="#E6D1A5" android:pathData="M134,84 L154,84 L144,110 Z"/>
-</vector>
+<!-- Approved emblem scaled for Android 12's safe circle. -->
+<bitmap xmlns:android="http://schemas.android.com/apk/res/android"
+    android:src="@drawable/valhalla_splash_art"
+    android:gravity="fill"
+    android:filter="true" />
