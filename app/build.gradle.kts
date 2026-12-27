@@ -1,5 +1,8 @@
 import java.io.File
 import java.util.Properties
+import org.gradle.api.tasks.Sync
+import org.gradle.api.tasks.testing.Test
+import org.gradle.api.tasks.testing.logging.TestExceptionFormat
 
 plugins {
     alias(libs.plugins.android.application)
@@ -77,6 +80,38 @@ android {
     sourceSets {
         // Robolectric only sees merged app assets, not test assets; debug-only so release ships without them.
         getByName("debug").assets.srcDir("$projectDir/schemas")
+    }
+}
+
+// Robolectric 4.14 uses preinstrumented i7 jars. Keep these coordinates in sync with its DefaultSdkProvider
+// and the API levels exercised by our tests (25, 28, 30, 34 and the target SDK 35).
+// Resolve them through Gradle/Maven Central before starting tests, rather than Robolectric's separate runtime
+// downloader. Separate configurations prevent Gradle selecting only one version of android-all-instrumented.
+val robolectricSdkJars = listOf(
+    "7.1.0_r7-robolectric-r1-i7",  // API 25
+    "9-robolectric-4913185-2-i7",  // API 28
+    "11-robolectric-6757853-i7",   // API 30
+    "14-robolectric-10818077-i7",  // API 34
+    "15-robolectric-12650502-i7",  // API 35
+).map { version ->
+    configurations.detachedConfiguration(dependencies.create("org.robolectric:android-all-instrumented:$version")).apply {
+        isTransitive = false
+    }
+}
+val robolectricSdkDir = layout.buildDirectory.dir("robolectric-sdks")
+val prepareRobolectricSdkJars = tasks.register<Sync>("prepareRobolectricSdkJars") {
+    group = "verification"
+    description = "Resolves the Android framework jars needed by the complete Robolectric test suite"
+    from(robolectricSdkJars)
+    into(robolectricSdkDir)
+}
+tasks.withType<Test>().configureEach {
+    dependsOn(prepareRobolectricSdkJars)
+    // Robolectric resolves jars from this directory without network requests during test execution.
+    systemProperty("robolectric.dependency.dir", robolectricSdkDir.get().asFile.absolutePath)
+    testLogging {
+        events("failed")
+        exceptionFormat = TestExceptionFormat.FULL
     }
 }
 

@@ -2,6 +2,7 @@ package org.imdtv.iptvtv.data.repo
 
 import org.imdtv.iptvtv.data.model.Kind
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.async
 import kotlinx.coroutines.sync.withLock
@@ -22,6 +23,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.update
 import org.imdtv.iptvtv.data.db.AppDatabase
 import org.imdtv.iptvtv.data.db.EpgSourceEntity
 import org.imdtv.iptvtv.data.db.NameRuleEntity
@@ -108,11 +110,19 @@ class ProviderRepository(
     val removing = kotlinx.coroutines.flow.MutableStateFlow<Set<Long>>(emptySet())
 
     suspend fun remove(id: Long) = withContext(Dispatchers.Default) {
-        if (id in removing.value) return@withContext
-        removing.value = removing.value + id
-        // #196: a running sync could hold the lock for 10 min, be stopped by Android and start again: cancel it instead of waiting.
-        syncJobs[id]?.cancel()
-        try { lockFor(id).withLock { removeNow(id) } } finally { removing.value = removing.value - id } // after a running sync, not into it
+        // Mark removal and find the registered job atomically: a sync cannot slip into the gap.
+        val running = synchronized(syncGate) {
+            if (id in removing.value) return@withContext
+            removing.value = removing.value + id
+            syncJobs[id]
+        }
+        // #196: a running sync could hold the lock indefinitely: cancel it before waiting for the lock.
+        try {
+            running?.cancel()
+            lockFor(id).withLock { removeNow(id) }
+        } finally {
+            synchronized(syncGate) { removing.value = removing.value - id }
+        }
     }
 
     private suspend fun removeNow(id: Long) {
@@ -223,25 +233,33 @@ class ProviderRepository(
     private fun lockFor(providerId: Long) = locks.getOrPut(providerId) { kotlinx.coroutines.sync.Mutex() }
     /** The running sync per playlist, so deleting it can cancel it (#196). */
     private val syncJobs = java.util.concurrent.ConcurrentHashMap<Long, kotlinx.coroutines.Job>()
+    /** Serializes sync registration with the removal marker. Never held across suspending work. */
+    private val syncGate = Any()
 
     /** Per playlist, the kind a running sync is on (kinds sync in [Kind] order); absent when none runs. */
     val syncing = kotlinx.coroutines.flow.MutableStateFlow<Map<Long, org.imdtv.iptvtv.data.model.Kind>>(emptyMap())
 
     // Off the caller's thread: Settings calls from Main, and mapping/diffing 185k movies there froze the app (ANR).
     suspend fun syncNow(providerId: Long, onStage: (SyncStage) -> Unit = {}, onProgress: (String) -> Unit = {}): SyncResult = withContext(Dispatchers.Default) {
-        val p = db.providerDao().get(providerId) ?: throw NoSuchElementException("No provider $providerId")
-        val result = lockFor(providerId).withLock { try { kotlinx.coroutines.coroutineScope {
-            // Each kind reads the switch as saved now: it may change while the sync runs.
-            // A day's overlap: the TV's and the server's clocks may differ.
-            val job = async { sync.sync(providerId, sourceFor(p), { k -> db.providerDao().get(providerId)?.loads(k) ?: false }, onProgress, { k ->
-                syncing.value = syncing.value + (providerId to k)
-            }, since = p.lastSync?.minus(24 * 3600_000L), onStage = onStage) }
-            syncJobs[providerId] = job
-            job.await() // cancelled by remove(): throws CancellationException, so nothing below runs for a deleted playlist
-        } } finally {
-            syncJobs.remove(providerId)
-            syncing.value = syncing.value - providerId
-        } }
+        val result = lockFor(providerId).withLock {
+            // Read only after taking the lock: a queued sync must not reuse a provider that was deleted while it waited.
+            val p = db.providerDao().get(providerId) ?: throw NoSuchElementException("No provider $providerId")
+            try { kotlinx.coroutines.coroutineScope {
+                // Register before the child can call the source or signal that it has started.
+                // The gate also rejects a removal that began between the provider read and registration.
+                val job = async(start = CoroutineStart.LAZY) { sync.sync(providerId, sourceFor(p), { k -> db.providerDao().get(providerId)?.loads(k) ?: false }, onProgress, { k ->
+                    syncing.update { it + (providerId to k) }
+                }, since = p.lastSync?.minus(24 * 3600_000L), onStage = onStage) }
+                synchronized(syncGate) {
+                    if (providerId in removing.value) job.cancel(CancellationException("Provider $providerId is being removed"))
+                    else syncJobs[providerId] = job
+                }
+                job.await() // starts the lazy child, or throws if removal already cancelled it
+            } } finally {
+                synchronized(syncGate) { syncJobs.remove(providerId) }
+                syncing.update { it - providerId }
+            }
+        }
         db.providerDao().setLastSync(providerId, now())
         importResume(providerId, minGapMs = 0)
         runAfterSync(providerId)

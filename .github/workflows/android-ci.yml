@@ -47,25 +47,36 @@ jobs:
           name: ValhallaTV-debug
           path: ${{ runner.temp }}/valhallatv-debug.apk
           if-no-files-found: error
-      - name: Unit tests (retry once only for a dependency rate limit)
+      - name: Unit tests (retry only transient dependency download failures)
         shell: bash
         run: |
-          set +e
-          ./gradlew --no-daemon :app:testDebugUnitTest 2>&1 | tee "$RUNNER_TEMP/unit-tests.log"
-          status=${PIPESTATUS[0]}
-          set -e
-          if [ "$status" -eq 0 ]; then exit 0; fi
-          if grep -Fq "Received status code 429" "$RUNNER_TEMP/unit-tests.log"; then
-            echo "Maven Central rate-limited a dependency; retrying in 60 seconds."
-            sleep 60
-            ./gradlew --no-daemon :app:testDebugUnitTest
-          else
-            exit "$status"
-          fi
+          network_error='Received status code (429|502|503|504)|HTTP (response|status) code: ?(429|502|503|504).*https://(repo1\.maven\.org|repo\.maven\.apache\.org)/'
+          for attempt in 1 2 3; do
+            log="$RUNNER_TEMP/unit-tests-$attempt.log"
+            # Never mistake an earlier attempt's report for a new network failure.
+            rm -rf app/build/test-results/testDebugUnitTest
+            set +e
+            ./gradlew --no-daemon :app:testDebugUnitTest 2>&1 | tee "$log"
+            status=${PIPESTATUS[0]}
+            set -e
+            if [ "$status" -eq 0 ]; then exit 0; fi
+            if [ "$attempt" -eq 3 ]; then exit "$status"; fi
+            # Gradle dependency resolution and Robolectric errors use different HTTP error wording.
+            # Do not retry failed assertions or mark any failed test successful.
+            if grep -Eiq "$network_error" "$log" || { [ -d app/build/test-results/testDebugUnitTest ] && grep -REiq "$network_error" app/build/test-results/testDebugUnitTest; }; then
+              echo "Transient repository HTTP error; retrying the complete test suite in $((attempt * 60)) seconds."
+              sleep "$((attempt * 60))"
+            else
+              exit "$status"
+            fi
+          done
       - name: Save unit test reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: unit-test-reports
-          path: app/build/reports/tests/testDebugUnitTest/
+          path: |
+            app/build/reports/tests/testDebugUnitTest/
+            app/build/test-results/testDebugUnitTest/TEST-*.xml
+            ${{ runner.temp }}/unit-tests-*.log
           if-no-files-found: ignore

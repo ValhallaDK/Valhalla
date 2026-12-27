@@ -85,6 +85,34 @@ class ProviderRepositoryTest {
         assertTrue(sync.await().exceptionOrNull() is kotlinx.coroutines.CancellationException)
     }
 
+    @Test fun removalCancelsAnActiveSyncAndRejectsQueuedSyncBeforeItStarts() = runTest {
+        val started = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        val stuck = object : org.imdtv.iptvtv.data.source.PlaylistSource by FakeSource() {
+            override suspend fun liveCategories(): List<org.imdtv.iptvtv.data.model.Category> {
+                calls.incrementAndGet()
+                started.complete(Unit)
+                kotlinx.coroutines.awaitCancellation()
+            }
+        }
+        val r = ProviderRepository(db = db, sync = CatalogueSync(db), sourceFor = { stuck },
+            prefs = PreferenceDataStoreFactory.create(scope = backgroundScope) { tmp.newFile("prefs.preferences_pb") })
+        val p = r.add(provider("queued", "http://a/e.xml"))
+        val running = backgroundScope.async(kotlinx.coroutines.Dispatchers.Default) { runCatching { r.syncNow(p) } }
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            kotlinx.coroutines.withTimeout(10_000) {
+                started.await()
+                // Start a second caller; it is queued behind the first sync's provider lock.
+                val queued = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { runCatching { r.syncNow(p) } }
+                r.remove(p)
+                assertTrue(queued.await().isFailure)
+            }
+        }
+        assertNull(db.providerDao().get(p))
+        assertTrue(running.await().exceptionOrNull() is kotlinx.coroutines.CancellationException)
+        assertEquals(1, calls.get()) // the queued sync never received a source callback
+    }
+
     private fun provider(name: String, epg: String) = ProviderEntity(
         name = name, type = ProviderType.M3U, url = "http://$name/list.m3u", username = null, password = null,
         userAgent = null, streamFormat = StreamFormat.TS, epgOverrideUrls = listOf(epg), lastSync = null,
