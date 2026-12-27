@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="theme_valhalla_gold" translatable="false">Valhalla Gold</string>
+    <string name="theme_nordic_frost" translatable="false">Nordic Frost</string>
+    <string name="theme_ragnarok" translatable="false">Ragnarök</string>
+    <string name="theme_bifrost" translatable="false">Bifröst</string>
+    <string name="theme_odins_shadow" translatable="false">Odin’s Shadow</string>
+    <string name="theme_danish_heritage" translatable="false">Danish Heritage</string>
+    <string name="theme_valhalla_gold_desc">Antique gold, charcoal and warm ember tones, with quiet Nordic knotwork.</string>
+    <string name="theme_nordic_frost_desc">Midnight blue, ice-blue focus and crystalline Nordic geometry.</string>
+    <string name="theme_ragnarok_desc">Blackened steel, deep red and ember-red accents with forged diagonal lines.</string>
+    <string name="theme_bifrost_desc">Aurora-inspired violet and teal gradients, with luminous mint focus.</string>
+    <string name="theme_odins_shadow_desc">Obsidian, silver and quiet runic details, with a high-contrast steel focus.</string>
+    <string name="theme_danish_heritage_desc">Dannebrog red, warm ivory and subtle longship-inspired details.</string>
+</resources>

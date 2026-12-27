@@ -46,7 +46,7 @@ fun AppearanceAppRows(vm: SettingsViewModel, first: FocusRequester, openers: Map
     androidx.compose.foundation.layout.Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)) {
     // Each theme keeps its own colour, mode, rows, header and fade (withTheme).
     SettingsHeading(R.string.set_h_theme, top = false)
-    ChoiceRow(stringResource(R.string.set_a_theme), stringResource(R.string.set_a_theme_expl), ThemeId.entries, s.theme, { stringResource(it.labelRes) }, Modifier.focusRequester(first), default = AppSettings().theme,
+    ChoiceRow(stringResource(R.string.set_a_theme), stringResource(R.string.set_a_theme_expl), ThemeId.selectable, s.theme, { stringResource(it.labelRes) }, Modifier.focusRequester(first), default = AppSettings().theme,
         // NEW! on the new themes until each has been highlighted once (not picked): seen when focus lands on it.
         badge = { t -> if (t.isNew && t.name !in s.seenThemes) "NEW!" else null },
         onFocusOption = { t -> if (t.isNew && t.name !in s.seenThemes) vm.update { it.copy(seenThemes = it.seenThemes + t.name) } },
@@ -227,6 +227,12 @@ fun DateTimeRows(vm: SettingsViewModel, first: FocusRequester) {
 
 /** A picture of [t]'s guide: beside the theme list here, and on first run's theme page. */
 internal fun themePreviewRes(t: ThemeId) = when (t) {
+    ThemeId.VALHALLA_GOLD -> R.drawable.theme_preview_valhalla_gold
+    ThemeId.NORDIC_FROST -> R.drawable.theme_preview_nordic_frost
+    ThemeId.RAGNAROK -> R.drawable.theme_preview_ragnarok
+    ThemeId.BIFROST -> R.drawable.theme_preview_bifrost
+    ThemeId.ODINS_SHADOW -> R.drawable.theme_preview_odins_shadow
+    ThemeId.DANISH_HERITAGE -> R.drawable.theme_preview_danish_heritage
     ThemeId.VALHALLA_NORDIC -> R.drawable.theme_preview_valhalla_nordic
     ThemeId.VALHALLA_SIGNATURE -> R.drawable.theme_preview_valhalla_signature
     ThemeId.CELESTIAL_GLASS -> R.drawable.theme_preview_celestial_glass

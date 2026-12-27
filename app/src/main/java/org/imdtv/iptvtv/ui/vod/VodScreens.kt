@@ -457,6 +457,9 @@ private fun Hero(item: VodItem, d: VodDetail?, modifier: Modifier, extra: String
 private fun VodRail(cats: List<RailCategory>, selectedId: Long?, focus: FocusRequester, onLongPress: (CategoryEntity) -> Unit, onPick: (CategoryEntity?) -> Unit, onClose: () -> Unit,
                     others: List<org.imdtv.iptvtv.data.repo.OtherPlaylist>, expanded: Set<Long>, onToggle: (Long) -> Unit, onPickOther: (CategoryEntity) -> Unit,
                     activeTitle: String?, /** Celestial Q: in its left column, under the column's own heading. */ inColumn: Boolean = false) {
+    val theme = LocalTheme.current
+    val focusFill = if (theme.id.isPremium) theme.colors.focus else Color.White
+    val focusText = if (theme.id.isPremium) theme.colors.onFocus else Color.Black
     var open by remember { mutableStateOf(true) }
     val (lead, own) = (listOf<RailCategory?>(null) + cats).partition { it == null || it.category.id < 0 } // Continue watching, Recently added, Trending, genres
     fun key(rc: RailCategory?) = "v${rc?.category?.id ?: -1L}"
@@ -474,7 +477,7 @@ private fun VodRail(cats: List<RailCategory>, selectedId: Long?, focus: FocusReq
     val sides = org.imdtv.iptvtv.ui.LocalRailHoldSides.current || both
     Column(
         Modifier.fillMaxHeight().width(if (inColumn) org.imdtv.iptvtv.ui.celestialq.QCOL - 22.dp else 260.dp).railFocusTrap(trapUp = !inColumn)
-            .then(if (inColumn) Modifier else Modifier.shadow(30.dp).background(Color(0xF515171D)).padding(horizontal = 20.dp, vertical = 35.dp))
+            .then(if (inColumn) Modifier else Modifier.shadow(30.dp).background(if (theme.id.isPremium) theme.colors.panel else Color(0xF515171D)).padding(horizontal = 20.dp, vertical = 35.dp))
             .onPreviewKeyEvent { e -> if (railKeys.onKey(e)) true else if (e.type == KeyEventType.KeyDown && e.key == Key.Back || e.railSide(Key.DirectionLeft, sides)) { onClose(); true } else false },
     ) {
         if (!inColumn) Text(stringResource(R.string.vod_categories_header), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = LocalTheme.current.colors.muted, letterSpacing = 2.sp, modifier = Modifier.padding(bottom = 12.dp))
@@ -485,9 +488,9 @@ private fun VodRail(cats: List<RailCategory>, selectedId: Long?, focus: FocusReq
             FocusBox(onClick = { onPick(rc?.category) }, modifier = (if (key(rc) == selectedKey) Modifier.focusRequester(focus) else Modifier).then(railKeys.track(key(rc)))
                 .then(rc?.category?.takeIf { it.id >= 0 }?.let { c -> Modifier.onLongOk { onLongPress(c) } } ?: Modifier)
                 .onPreviewKeyEvent { e -> if (e.railSide(Key.DirectionRight, sides)) { onPick(rc?.category); true } else false }) { f ->
-                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(5.dp)).background(if (f) Color.White else Color.Transparent)
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(5.dp)).background(if (f) focusFill else Color.Transparent)
                     .padding(start = if (nested) 25.dp else 11.dp, end = 11.dp, top = 8.dp, bottom = 8.dp)) {
-                    val fg = if (f) Color.Black else Color.White
+                    val fg = if (f) focusText else Color.White
                     Text(rc?.category?.name?.ifEmpty { stringResource(R.string.vod_uncategorised) } ?: stringResource(R.string.vod_all), fontSize = 14.sp, color = fg, maxLines = 1,
                         overflow = if (f) TextOverflow.Clip else TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f).then(if (f) Modifier.marquee(3) else Modifier)) // bounded, as the Live rail (#36)
@@ -498,11 +501,11 @@ private fun VodRail(cats: List<RailCategory>, selectedId: Long?, focus: FocusReq
         LazyColumn(state = state, verticalArrangement = Arrangement.spacedBy(3.dp)) {
             items(lead, key = ::key) { CatRow(it, nested = false) }
             if (activeTitle != null) item(key = "pa") {
-                Box(railKeys.track("pa")) { SectionRowBox(activeTitle, if (open) "⌃" else "⌄", true, false, { open = !open }, Color.White, Color.Black) }
+                Box(railKeys.track("pa")) { SectionRowBox(activeTitle, if (open) "⌃" else "⌄", true, false, { open = !open }, focusFill, focusText) }
             }
             items(shownOwn, key = ::key) { CatRow(it, nested = activeTitle != null) }
             otherPlaylistItems(others, expanded, onToggle, onPickOther, railKeys::track) { title, trailing, header, nested, onClick ->
-                SectionRowBox(title, trailing, header, nested, onClick, Color.White, Color.Black)
+                SectionRowBox(title, trailing, header, nested, onClick, focusFill, focusText)
             }
         }
     }
@@ -517,11 +520,14 @@ internal fun PlayButtons(label: String, focus: FocusRequester, onFromStart: (() 
 
 @Composable
 internal fun Btn(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val theme = LocalTheme.current
+    val focusFill = if (theme.id.isPremium) theme.colors.focus else Color.White
+    val focusText = if (theme.id.isPremium) theme.colors.onFocus else Color.Black
     FocusBox(onClick = onClick, modifier = modifier) { f ->
         Text(
-            text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = if (f) Color.Black else Color.White,
+            text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = if (f) focusText else Color.White,
             modifier = Modifier.graphicsLayer { val s = if (f) 1.05f else 1f; scaleX = s; scaleY = s }
-                .clip(RoundedCornerShape(6.dp)).background(if (f) Color.White else Color(0x1FFFFFFF))
+                .clip(RoundedCornerShape(6.dp)).background(if (f) focusFill else if (theme.id.isPremium) theme.colors.cell else Color(0x1FFFFFFF))
                 .padding(horizontal = 16.dp, vertical = 8.dp),
         )
     }

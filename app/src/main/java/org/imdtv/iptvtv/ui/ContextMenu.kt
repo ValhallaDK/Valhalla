@@ -162,12 +162,15 @@ internal fun MenuItem(label: String, modifier: Modifier, enabled: Boolean = true
                       /** A highlighted tag after the label, e.g. NEW! */ badge: String? = null, onFocused: () -> Unit = {}, onClick: () -> Unit) {
     // Disabled: still focusable so it reads as unavailable, greyed, OK does nothing.
     FocusBox(onClick = { if (enabled) onClick() }, modifier = modifier, onFocused = onFocused) { f ->
-        val fg = if (!enabled) Color(0x80FFFFFF).let { if (f) Color(0x99000000) else it } else if (f) Color.Black else Color.White
+        val theme = LocalTheme.current
+        val focusedText = if (theme.id.isPremium) theme.colors.onFocus else Color.Black
+        val focusedFill = if (theme.id.isPremium) theme.colors.focus else Color.White
+        val fg = if (!enabled) { if (f) focusedText.copy(alpha = .6f) else Color(0x80FFFFFF) } else if (f) focusedText else Color.White
         // The menu's first focus lands before the dialog has its size, so a current choice far down a long list (Audio sync)
         // stayed below the edge: scroll to it once laid out.
         val bring = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
         if (f) LaunchedEffect(Unit) { withFrameNanos { }; bring.bringIntoView() }
-        Row(Modifier.fillMaxWidth().bringIntoViewRequester(bring).clip(RoundedCornerShape(8.dp)).background(if (f) Color.White else Color.Transparent)
+        Row(Modifier.fillMaxWidth().bringIntoViewRequester(bring).clip(RoundedCornerShape(8.dp)).background(if (f) focusedFill else Color.Transparent)
             .padding(horizontal = 14.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
             androidx.compose.foundation.layout.Column(Modifier.weight(1f)) {
                 Text(label, fontSize = 15.sp, color = fg)

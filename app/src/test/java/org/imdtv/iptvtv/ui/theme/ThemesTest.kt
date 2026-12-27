@@ -8,14 +8,14 @@ import org.imdtv.iptvtv.data.settings.ThemeColour
 import org.imdtv.iptvtv.data.settings.themeIdOf
 
 class ThemesTest {
-    @Test fun oldNamesReadAsCelestialGlass() {
+    @Test fun oldNamesReadAsGold() {
         listOf("SKY_GLASS", "MIDNIGHT", "PLEZY", "CUSTOM", "nonsense")
-            .forEach { assertEquals(it, ThemeId.CELESTIAL_GLASS, themeIdOf(it)) }
+            .forEach { assertEquals(it, ThemeId.VALHALLA_GOLD, themeIdOf(it)) }
     }
 
-    @Test fun freshInstallUsesNordic() = assertEquals(ThemeId.VALHALLA_NORDIC, themeIdOf(null))
+    @Test fun freshInstallUsesGold() = assertEquals(ThemeId.VALHALLA_GOLD, themeIdOf(null))
 
-    @Test fun liquidGlassNameNowReads() = assertEquals(ThemeId.LIQUID_GLASS, themeIdOf("LIQUID_GLASS"))
+    @Test fun removedLiquidGlassReadsAsGold() = assertEquals(ThemeId.VALHALLA_GOLD, themeIdOf("LIQUID_GLASS"))
 
     /** The default colour keeps Celestial Glass exactly as it was signed off. */
     @Test fun defaultColourKeepsGlass() = assertEquals(colorsOf(ThemeId.CELESTIAL_GLASS), colorsOf(ThemeId.CELESTIAL_GLASS, ThemeColour.DEFAULT))
@@ -65,5 +65,6 @@ class ThemesTest {
     }
 
     @Test fun interForTheGlassThemesTvFriendAndCelestialQ() = assertEquals(
-        setOf(ThemeId.VALHALLA_NORDIC, ThemeId.VALHALLA_SIGNATURE, ThemeId.CELESTIAL_GLASS, ThemeId.LIQUID_GLASS, ThemeId.TV_FRIEND, ThemeId.CELESTIAL_Q), ThemeId.entries.filter { themeFont(it) == Inter }.toSet())
+        ThemeId.entries.filter { it.isPremium || it in setOf(ThemeId.CELESTIAL_GLASS, ThemeId.LIQUID_GLASS, ThemeId.TV_FRIEND, ThemeId.CELESTIAL_Q) }.toSet(),
+        ThemeId.entries.filter { themeFont(it) == Inter }.toSet())
 }

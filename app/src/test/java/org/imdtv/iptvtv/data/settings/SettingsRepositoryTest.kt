@@ -105,12 +105,16 @@ class SettingsRepositoryTest {
     }
 
     @Test fun themeRoundTrips() = runTest {
-        for (id in ThemeId.entries) {
+        for (id in ThemeId.selectable) {
             repo.update { it.copy(theme = id) }
             assertEquals(id, repo.settings.first().theme)
         }
+        for (id in ThemeId.entries.filterNot { it.isSelectable }) {
+            prefs.edit { it[stringPreferencesKey("theme")] = id.name }
+            assertEquals(ThemeId.VALHALLA_GOLD, repo.settings.first().theme)
+        }
         prefs.edit { it[stringPreferencesKey("theme")] = "MIDNIGHT" }
-        assertEquals(ThemeId.CELESTIAL_GLASS, repo.settings.first().theme)
+        assertEquals(ThemeId.VALHALLA_GOLD, repo.settings.first().theme)
     }
 
     @Test fun themeColourRoundTripsAndUnknownReadsDefault() = runTest {

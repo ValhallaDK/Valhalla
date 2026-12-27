@@ -30,6 +30,7 @@ fun colorsOf(id: ThemeId, colour: ThemeColour = ThemeColour.DEFAULT, dark: Boole
     if (colour == ThemeColour.CUSTOM) return withCustom(id, colorsOf(id, ThemeColour.DEFAULT, dark), custom ?: CustomColours(null, null, null, null), dark)
     if (colour == ThemeColour.DEFAULT && !dark) return base
     return when (id) {
+        ThemeId.VALHALLA_GOLD, ThemeId.NORDIC_FROST, ThemeId.RAGNAROK, ThemeId.BIFROST, ThemeId.ODINS_SHADOW, ThemeId.DANISH_HERITAGE,
         ThemeId.VALHALLA_NORDIC, ThemeId.VALHALLA_SIGNATURE -> {
             // Optional presets tint the dark material instead of replacing the premium palette.
             // Dark mode deepens the surfaces, never the text or the focus colour.
@@ -99,6 +100,42 @@ private fun friend(t: ThemeColors, d: Color, m: Color, l: Color): ThemeColors {
 }
 
 private fun baseColors(id: ThemeId): ThemeColors = when (id) {
+    ThemeId.VALHALLA_GOLD -> ThemeColors(
+        bg = listOf(Color(0xFF0D0B0A), Color(0xFF211710), Color(0xFF3A2414)),
+        panel = Color(0xFF19130E), cell = Color(0xFF372619), cellDim = Color(0xFF4B3421),
+        focus = Color(0xFFF5D38C), onFocus = Color(0xFF211406), accent = Color(0xFFD4A64D),
+        text = Color(0xFFFFF1D8), muted = Color(0xFFC9B89A), vodBg = Color(0xFF0D0B0A), vodCard = Color(0xFF372619),
+    )
+    ThemeId.NORDIC_FROST -> ThemeColors(
+        bg = listOf(Color(0xFF0A131B), Color(0xFF122938), Color(0xFF28475A)),
+        panel = Color(0xFF10212B), cell = Color(0xFF243E50), cellDim = Color(0xFF36586B),
+        focus = Color(0xFFBDEBFF), onFocus = Color(0xFF0A1D29), accent = Color(0xFF82C8EA),
+        text = Color(0xFFF0FAFF), muted = Color(0xFFB1CAD8), vodBg = Color(0xFF0A131B), vodCard = Color(0xFF243E50),
+    )
+    ThemeId.RAGNAROK -> ThemeColors(
+        bg = listOf(Color(0xFF100D0E), Color(0xFF280F15), Color(0xFF481A20)),
+        panel = Color(0xFF1C1014), cell = Color(0xFF3A2025), cellDim = Color(0xFF552B30),
+        focus = Color(0xFFFFB7A3), onFocus = Color(0xFF2B0D12), accent = Color(0xFFE86A63),
+        text = Color(0xFFFFF0EE), muted = Color(0xFFD6B3B2), vodBg = Color(0xFF100D0E), vodCard = Color(0xFF3A2025),
+    )
+    ThemeId.BIFROST -> ThemeColors(
+        bg = listOf(Color(0xFF0A111C), Color(0xFF221833), Color(0xFF123B3E)),
+        panel = Color(0xFF141928), cell = Color(0xFF292B40), cellDim = Color(0xFF343852),
+        focus = Color(0xFF97F4DE), onFocus = Color(0xFF0A2827), accent = Color(0xFFB8A0F2),
+        text = Color(0xFFF0F6FF), muted = Color(0xFFB8C6D9), vodBg = Color(0xFF0A111C), vodCard = Color(0xFF292B40),
+    )
+    ThemeId.ODINS_SHADOW -> ThemeColors(
+        bg = listOf(Color(0xFF0B0C0D), Color(0xFF202324), Color(0xFF383C40)),
+        panel = Color(0xFF16191C), cell = Color(0xFF2A3034), cellDim = Color(0xFF3E464B),
+        focus = Color(0xFFDBE2E8), onFocus = Color(0xFF11171C), accent = Color(0xFF9EB0BF),
+        text = Color(0xFFF1F4F6), muted = Color(0xFFB2BEC8), vodBg = Color(0xFF0B0C0D), vodCard = Color(0xFF2A3034),
+    )
+    ThemeId.DANISH_HERITAGE -> ThemeColors(
+        bg = listOf(Color(0xFF120D10), Color(0xFF30141A), Color(0xFF531D26)),
+        panel = Color(0xFF221318), cell = Color(0xFF391F26), cellDim = Color(0xFF542B35),
+        focus = Color(0xFFFFF1DC), onFocus = Color(0xFF2B1516), accent = Color(0xFFECA5A6),
+        text = Color(0xFFFFF4EE), muted = Color(0xFFDBC0B9), vodBg = Color(0xFF120D10), vodCard = Color(0xFF391F26),
+    )
     // Valhalla Nordic: warm charcoal, forged bronze and high-contrast pale gold focus.
     ThemeId.VALHALLA_NORDIC -> ThemeColors(
         bg = listOf(Color(0xFF101214), Color(0xFF201B18), Color(0xFF393027)),
@@ -182,10 +219,11 @@ data class Theme(val id: ThemeId, val colors: ThemeColors)
 
 fun themeOf(id: ThemeId, colour: ThemeColour = ThemeColour.DEFAULT, dark: Boolean = false, custom: CustomColours? = null) = Theme(id, colorsOf(id, colour, dark, custom))
 
-val LocalTheme = staticCompositionLocalOf { themeOf(ThemeId.VALHALLA_NORDIC) }
+val LocalTheme = staticCompositionLocalOf { themeOf(ThemeId.VALHALLA_GOLD) }
 
 /** Celestial Glass, Liquid Glass and TV Friend use Inter (the website's font), Teletext the Bedstead teletext font; the others keep the TV's default font. */
 fun themeFont(id: ThemeId): androidx.compose.ui.text.font.FontFamily? = when (id) {
+    ThemeId.VALHALLA_GOLD, ThemeId.NORDIC_FROST, ThemeId.RAGNAROK, ThemeId.BIFROST, ThemeId.ODINS_SHADOW, ThemeId.DANISH_HERITAGE,
     ThemeId.VALHALLA_NORDIC, ThemeId.VALHALLA_SIGNATURE,
     ThemeId.CELESTIAL_GLASS, ThemeId.LIQUID_GLASS, ThemeId.TV_FRIEND, ThemeId.CELESTIAL_Q -> Inter
     ThemeId.TELETEXT -> Bedstead

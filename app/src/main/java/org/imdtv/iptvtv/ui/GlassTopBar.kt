@@ -61,9 +61,12 @@ fun GlassTopBar(
     val theme = LocalTheme.current
     val premium = theme.id.isPremium
     val colors = theme.colors
-    val nordic = theme.id == org.imdtv.iptvtv.data.settings.ThemeId.VALHALLA_NORDIC
-    val barShape = RoundedCornerShape(if (nordic) 9.dp else 22.dp)
-    val tabShape = RoundedCornerShape(if (nordic) 6.dp else 15.dp)
+    // Forged and stone styles use a sharper silhouette; frost and aurora stay softer.
+    val angular = theme.id in setOf(org.imdtv.iptvtv.data.settings.ThemeId.VALHALLA_NORDIC,
+        org.imdtv.iptvtv.data.settings.ThemeId.VALHALLA_GOLD, org.imdtv.iptvtv.data.settings.ThemeId.RAGNAROK,
+        org.imdtv.iptvtv.data.settings.ThemeId.ODINS_SHADOW, org.imdtv.iptvtv.data.settings.ThemeId.DANISH_HERITAGE)
+    val barShape = RoundedCornerShape(if (angular) 9.dp else 22.dp)
+    val tabShape = RoundedCornerShape(if (angular) 6.dp else 15.dp)
     val shade = if (dim == TopMenuDim.STRONG) .6f else .35f
     Box(
         modifier.fillMaxWidth().drawWithCache {

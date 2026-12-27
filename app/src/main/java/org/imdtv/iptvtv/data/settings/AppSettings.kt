@@ -3,9 +3,15 @@ package org.imdtv.iptvtv.data.settings
 import androidx.annotation.StringRes
 import org.imdtv.iptvtv.R
 
-/** Layout themes (spec §6A); each sub-stage appends its entry, so the drop-down lists only built themes. */
-enum class ThemeId(val label: String, @StringRes val labelRes: Int) {
-    // List order (user, 15 Dec): Celestial Q under Celestial Glass, Teletext under TV Friend. Stored by name, so reordering is safe.
+/** Theme ids are stored by name. Retired layouts stay internal for compatibility; the picker offers only [selectable]. */
+enum class ThemeId(val label: String, @StringRes val labelRes: Int, val isViking: Boolean = false) {
+    VALHALLA_GOLD("Valhalla Gold", R.string.theme_valhalla_gold, isViking = true),
+    NORDIC_FROST("Nordic Frost", R.string.theme_nordic_frost, isViking = true),
+    RAGNAROK("Ragnarök", R.string.theme_ragnarok, isViking = true),
+    BIFROST("Bifröst", R.string.theme_bifrost, isViking = true),
+    ODINS_SHADOW("Odin’s Shadow", R.string.theme_odins_shadow, isViking = true),
+    DANISH_HERITAGE("Danish Heritage", R.string.theme_danish_heritage, isViking = true),
+    // Historical ids retained for old code and backups; never shown in the theme picker.
     VALHALLA_NORDIC("Valhalla Nordic", R.string.theme_valhalla_nordic),
     VALHALLA_SIGNATURE("Valhalla Signature", R.string.theme_valhalla_signature),
     CELESTIAL_GLASS("Celestial Glass", R.string.set_a_theme_celestial_glass), CELESTIAL_Q("Celestial Q", R.string.set_a_theme_celestial_q),
@@ -15,18 +21,22 @@ enum class ThemeId(val label: String, @StringRes val labelRes: Int) {
     LIQUID_GLASS("Liquid Glass", R.string.set_a_theme_liquid_glass),
     XCUBE_180("Xcube 360", R.string.set_a_theme_xcube), GAMESTATION("Gamestation", R.string.set_a_theme_gamestation),
     ;
-    // shortcut: the 1.2 themes, hard-coded; empty it (or swap in the next release's) when they're no longer new.
-    val isPremium get() = this == VALHALLA_NORDIC || this == VALHALLA_SIGNATURE
-    val isNew get() = isPremium || this == TV_FRIEND || this == TELETEXT || this == CELESTIAL_Q
+    val isPremium get() = isViking || this == VALHALLA_NORDIC || this == VALHALLA_SIGNATURE
+    val isNew get() = isViking || this == CELESTIAL_Q
+    val isSelectable get() = isViking || this == CELESTIAL_GLASS || this == CELESTIAL_Q
     /** These themes share the feature-rich modern guide and configurable top menu. */
     val usesModernGuide get() = isPremium || this == CELESTIAL_GLASS || this == LIQUID_GLASS
     /** Has a Home page, and opens on it. */
     val hasHome get() = usesModernGuide || this == TV_FRIEND
+
+    companion object {
+        val selectable: List<ThemeId> get() = entries.filter { it.isSelectable }
+    }
 }
 
-/** Fresh installs use Nordic. Unknown historical theme names retain the upstream compatibility fallback. */
-fun themeIdOf(stored: String?): ThemeId = if (stored == null) ThemeId.VALHALLA_NORDIC
-    else ThemeId.entries.find { it.name == stored } ?: ThemeId.CELESTIAL_GLASS
+/** Fresh installs and retired/unknown saved themes use Gold; both retained Celestial layouts keep their ids. */
+fun themeIdOf(stored: String?): ThemeId =
+    ThemeId.selectable.find { it.name == stored } ?: ThemeId.VALHALLA_GOLD
 
 /**
  * Background colour for Celestial Glass and Liquid Glass (Appearance › Theme colour). ARGB stops: [glass] is Celestial
@@ -199,7 +209,7 @@ fun Map<String, Int>.encodeChannelDelays() = entries.joinToString("\n") { "${it.
 enum class VodSort(@StringRes val labelRes: Int) { PLAYLIST(R.string.set_b_vod_sort_playlist), AZ(R.string.set_b_vod_sort_az), ADDED(R.string.set_b_vod_sort_added) }
 
 data class AppSettings(
-    val theme: ThemeId = ThemeId.VALHALLA_NORDIC,
+    val theme: ThemeId = ThemeId.VALHALLA_GOLD,
     val autoplayOnScroll: Boolean = false,
     val audioDecoder: AudioDecoder = AudioDecoder.SOFTWARE,
     val lastChannelOnStart: Boolean = true,

@@ -230,6 +230,12 @@ private fun count(n: Int): String = String.format(LocalConfiguration.current.loc
 
 /** One line on each theme for first run's theme page. */
 private fun themeDescRes(t: org.imdtv.iptvtv.data.settings.ThemeId) = when (t) {
+    org.imdtv.iptvtv.data.settings.ThemeId.VALHALLA_GOLD -> R.string.theme_valhalla_gold_desc
+    org.imdtv.iptvtv.data.settings.ThemeId.NORDIC_FROST -> R.string.theme_nordic_frost_desc
+    org.imdtv.iptvtv.data.settings.ThemeId.RAGNAROK -> R.string.theme_ragnarok_desc
+    org.imdtv.iptvtv.data.settings.ThemeId.BIFROST -> R.string.theme_bifrost_desc
+    org.imdtv.iptvtv.data.settings.ThemeId.ODINS_SHADOW -> R.string.theme_odins_shadow_desc
+    org.imdtv.iptvtv.data.settings.ThemeId.DANISH_HERITAGE -> R.string.theme_danish_heritage_desc
     org.imdtv.iptvtv.data.settings.ThemeId.VALHALLA_NORDIC -> R.string.theme_valhalla_nordic_desc
     org.imdtv.iptvtv.data.settings.ThemeId.VALHALLA_SIGNATURE -> R.string.theme_valhalla_signature_desc
     org.imdtv.iptvtv.data.settings.ThemeId.CELESTIAL_GLASS -> R.string.pl_theme_desc_celestial_glass
@@ -253,7 +259,7 @@ fun ThemePickScreen(current: org.imdtv.iptvtv.data.settings.ThemeId, onPick: (or
     Column(Modifier.fillMaxSize().padding(vertical = 24.dp)) {
         Column(Modifier.padding(horizontal = 48.dp).heightIn(min = 64.dp)) { Heading(stringResource(R.string.pl_theme_title), stringResource(R.string.pl_theme_expl)) }
         LazyColumn(Modifier.weight(1f).padding(top = 10.dp), contentPadding = PaddingValues(start = 48.dp, end = 48.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(org.imdtv.iptvtv.data.settings.ThemeId.entries, key = { it.name }) { t ->
+            items(org.imdtv.iptvtv.data.settings.ThemeId.selectable, key = { it.name }) { t ->
                 val on = t == current
                 val shape = RoundedCornerShape(12.dp)
                 FocusBox(onClick = { onPick(t); onDone() }, modifier = if (on) Modifier.focusRequester(first) else Modifier) { f ->

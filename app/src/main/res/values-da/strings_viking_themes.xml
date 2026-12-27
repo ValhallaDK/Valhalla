@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="theme_valhalla_gold_desc">Antikt guld, kulsort og varme gløder med diskret nordisk knudemønster.</string>
+    <string name="theme_nordic_frost_desc">Midnatsblå, isblå markering og nordiske iskrystaller.</string>
+    <string name="theme_ragnarok_desc">Sort stål, dybrød og glødende røde detaljer med smedede diagonaler.</string>
+    <string name="theme_bifrost_desc">Nordlys i lilla og turkis med lys mintgrøn markering.</string>
+    <string name="theme_odins_shadow_desc">Sort sten, sølv og diskrete runemønstre med tydelig stålgrå markering.</string>
+    <string name="theme_danish_heritage_desc">Dannebrogsrød, varm elfenbenshvid og diskrete detaljer inspireret af vikingeskibe.</string>
+</resources>

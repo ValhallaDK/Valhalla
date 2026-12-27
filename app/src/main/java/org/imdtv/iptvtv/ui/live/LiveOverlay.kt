@@ -227,8 +227,10 @@ private fun UpGuide(channels: List<ChannelEntity>, playing: Long, now: Long, pro
                 if (i == channels.lastIndex) down = FocusRequester.Cancel
             }
             FocusBox(onClick = { onPick(c) }, modifier = (if (i == at) Modifier.focusRequester(first) else Modifier).then(edges).fillMaxWidth().height(UP_ROW).padding(vertical = 2.dp)) { f ->
-                val fg = if (f) Color.Black else Color.White
-                Row(Modifier.fillMaxSize().clip(RoundedCornerShape(6.dp)).background(if (f) Color.White else Color(0x1FFFFFFF)).padding(horizontal = 10.dp),
+                val theme = LocalTheme.current
+                val fg = if (f) { if (theme.id.isPremium) theme.colors.onFocus else Color.Black } else Color.White
+                val fill = if (theme.id.isPremium) theme.colors.focus else Color.White
+                Row(Modifier.fillMaxSize().clip(RoundedCornerShape(6.dp)).background(if (f) fill else Color(0x1FFFFFFF)).padding(horizontal = 10.dp),
                     verticalAlignment = Alignment.CenterVertically) {
                     Text(if (c.id == playing) "▶" else "", fontSize = 11.sp, color = fg, modifier = Modifier.width(16.dp))
                     Box(Modifier.size(44.dp, 26.dp), contentAlignment = Alignment.Center) { ChannelLogo(c, logoSource, Modifier.fillMaxSize(), fontSize = 11.sp) }
@@ -240,7 +242,7 @@ private fun UpGuide(channels: List<ChannelEntity>, playing: Long, now: Long, pro
                         }
                         Row(Modifier.padding(top = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                             if (cur != null) Box(Modifier.width(120.dp).height(3.dp).clip(RoundedCornerShape(2.dp)).background(fg.copy(alpha = .25f))) {
-                                Box(Modifier.fillMaxHeight().fillMaxWidth(((now - cur.start).toFloat() / (cur.stop - cur.start)).coerceIn(0f, 1f)).background(if (f) Color.Black else LocalTheme.current.colors.focus))
+                                Box(Modifier.fillMaxHeight().fillMaxWidth(((now - cur.start).toFloat() / (cur.stop - cur.start)).coerceIn(0f, 1f)).background(if (f) fg else LocalTheme.current.colors.focus))
                             }
                             if (next != null) Text((if (cur != null) "   " else "") + clockTime(next.start) + "  " + next.title, fontSize = 11.sp, color = fg.copy(alpha = .7f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
@@ -255,7 +257,7 @@ private val UP_ROW = 52.dp
 
 @Composable
 private fun OsdIcon(icon: Int, focused: Boolean) =
-    androidx.tv.material3.Icon(androidx.compose.ui.res.painterResource(icon), null, tint = if (focused) Color.Black else Color.White, modifier = Modifier.size(20.dp))
+    androidx.tv.material3.Icon(androidx.compose.ui.res.painterResource(icon), null, tint = if (focused) LocalTheme.current.let { if (it.id.isPremium) it.colors.onFocus else Color.Black } else Color.White, modifier = Modifier.size(20.dp))
 
 /** "⌃ TV guide" / "⌄ Recent channels": what Up / Down do from the buttons (not focusable). */
 @Composable
@@ -279,7 +281,8 @@ private fun RoundButton(name: String, onLabel: (String) -> Unit, modifier: Modif
                         onClick: () -> Unit, content: @Composable (Boolean) -> Unit) {
     FocusBox(onClick = { if (enabled) onClick() }, onFocused = { onLabel(name) },
         modifier = modifier.size(if (big) 56.dp else 46.dp).semantics { contentDescription = name }) { f ->
-        Box(Modifier.fillMaxSize().clip(androidx.compose.foundation.shape.CircleShape).background(if (f) Color.White else Color.Transparent) // user, 21 Dec: no fill until focused
+        val theme = LocalTheme.current
+        Box(Modifier.fillMaxSize().clip(androidx.compose.foundation.shape.CircleShape).background(if (f) { if (theme.id.isPremium) theme.colors.focus else Color.White } else Color.Transparent) // user, 21 Dec: no fill until focused
             .then(if (!f) Modifier.border(if (big) 2.dp else 1.5.dp, LocalTheme.current.colors.focus, androidx.compose.foundation.shape.CircleShape) else Modifier),
             contentAlignment = Alignment.Center) { content(f) }
     }
@@ -293,7 +296,7 @@ private fun RoundScan(name: String, icon: Int, dir: Int, player: org.imdtv.iptvt
     RoundButton(name, onLabel, Modifier.onPreviewKeyEvent { e ->
         (e.key == androidx.compose.ui.input.key.Key.DirectionCenter || e.key == androidx.compose.ui.input.key.Key.Enter) && held.key(e, dir, player)
     }, onClick = { player.shiftScan(dir) }) { f ->
-        if (speed == null) OsdIcon(icon, f) else Text("${kotlin.math.abs(speed)}x", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = if (f) Color.Black else Color.White)
+        if (speed == null) OsdIcon(icon, f) else Text("${kotlin.math.abs(speed)}x", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = if (f) LocalTheme.current.let { if (it.id.isPremium) it.colors.onFocus else Color.Black } else Color.White)
     }
 }
 

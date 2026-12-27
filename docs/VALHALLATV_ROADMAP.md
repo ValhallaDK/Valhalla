@@ -2,7 +2,7 @@
 
 ## Principles
 
-- Retain all original functionality, providers, integrations, accessibility and existing themes.
+- Retain all original functionality, providers, integrations and accessibility. The theme selection follows the user's explicit design choices.
 - Original author attribution, LICENSE and NOTICE stay intact. Upstream is never modified.
 - Work in topic branches and review through pull requests; run unit tests, assemble an APK and smoke-test actual TV hardware before merging or releasing.
 
@@ -14,20 +14,35 @@
 - Keep upstream credits and support donation links; ValhallaTV issues go to this fork. Review diagnostic logs for private data before sharing.
 - Keep the upstream version baseline (1.3.1 / 28) for this development branch; choose a new version before the first release.
 
-## Phase 2 — Two premium themes (implemented in the development branch; CI and TV validation pending)
+## Phase 2 — Viking theme collection
 
-- **Nordic / Valhalla:** dark charcoal, bronze and gold, restrained Nordic-inspired geometry, strong D-pad focus contrast.
-- **Signature / Modern:** near-black graphite, champagne and cool slate, clean typography and minimal visual noise.
-- Both user-selectable at first setup and in Appearance; Nordic is the default for fresh installations. All nine legacy themes and their saved per-theme settings remain available. The included preview illustrations use sample content and are design previews, not screenshots.
-- Ensure all screens remain reachable: home, guide, player, movies, series, settings, recordings, multi-watch, sports, accessibility and remote control.
+Eight selectable themes, with Valhalla Gold as the default. Six original Viking styles share the feature-rich modern TV layout, while Celestial Glass and Celestial Q retain their own layouts and colours.
+
+- **Valhalla Gold:** Antique gold, charcoal and warm ember tones, with quiet Nordic knotwork.
+- **Nordic Frost:** Midnight blue, ice-blue focus and crystalline Nordic geometry.
+- **Ragnarök:** Blackened steel, deep red and ember-red accents with forged diagonal lines.
+- **Bifröst:** Aurora-inspired violet and teal gradients, with luminous mint focus.
+- **Odin’s Shadow:** Obsidian, silver and quiet runic details, with a high-contrast steel focus.
+- **Danish Heritage:** Dannebrog red, warm ivory and subtle longship-inspired details.
+- Retired theme ids are kept internally to interpret historical backups and avoid unsafe layout-code removal. The theme picker shows only the eight supported choices; removed or unknown saved ids resolve to Valhalla Gold. Per-theme settings remain independent.
+- Static decorative details, without background animations or new bitmap/blur work on each frame. TV focus contrast is tested. The actual television layout still needs device testing.
+- All existing playback and recording features remain independent of the selected theme.
 
 ### Theme design previews
 
-The mock-ups use fictitious channels and programmes; they are illustrative, not device screenshots.
+The mock-ups use fictitious Danish channels and programmes; they are illustrative, not device screenshots.
 
-| Nordic | Signature |
-| --- | --- |
-| ![Nordic theme preview](../app/src/main/res/drawable-nodpi/theme_preview_valhalla_nordic.png) | ![Signature theme preview](../app/src/main/res/drawable-nodpi/theme_preview_valhalla_signature.png) |
+![Valhalla Gold preview](../app/src/main/res/drawable-nodpi/theme_preview_valhalla_gold.png)
+
+![Nordic Frost preview](../app/src/main/res/drawable-nodpi/theme_preview_nordic_frost.png)
+
+![Ragnarök preview](../app/src/main/res/drawable-nodpi/theme_preview_ragnarok.png)
+
+![Bifröst preview](../app/src/main/res/drawable-nodpi/theme_preview_bifrost.png)
+
+![Odin’s Shadow preview](../app/src/main/res/drawable-nodpi/theme_preview_odins_shadow.png)
+
+![Danish Heritage preview](../app/src/main/res/drawable-nodpi/theme_preview_danish_heritage.png)
 
 ## Performance and TV usability
 
@@ -35,7 +50,7 @@ The mock-ups use fictitious channels and programmes; they are illustrative, not 
 - Category sorting: short D-pad presses move by one; hold up/down for 500 ms to jump to the beginning/end of the current playlist's categories in one transaction. OK places the category; Back restores its original position.
 - Danish movie and series details: when TMDB is enabled with a user API key and the app language is Danish, fetch an unambiguous match on demand and prefer verified Danish synopsis and localized genres. Preserve the playlist's original displayed titles; keep provider metadata for missing fields and leave playback, episode IDs and catalogue ordering intact. Cache up to 200 opened titles in memory.
 - Next: profile startup and first guide load, database queries, image memory, scrolling/zapping latency and release build size on actual Chromecast hardware before choosing further optimizations.
-- Future: smart zapping, profiles, improved remote controls, and optional direct recordings (below).
+- Future: smart zapping, profiles, improved remote controls, and optional direct recordings (below). A YouTube news section is an idea only; do not implement until the user asks.
 
 ## Phase 3 — Direct Google Drive recordings
 
