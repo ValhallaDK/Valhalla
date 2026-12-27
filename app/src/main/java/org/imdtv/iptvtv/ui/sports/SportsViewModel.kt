@@ -5,6 +5,8 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.async
@@ -22,6 +24,9 @@ import org.imdtv.iptvtv.data.sports.EspnClient
 import org.imdtv.iptvtv.data.sports.Fetched
 import org.imdtv.iptvtv.data.sports.Game
 import org.imdtv.iptvtv.data.sports.GameState
+import org.imdtv.iptvtv.data.sports.HOME_UPCOMING_DAYS
+import org.imdtv.iptvtv.data.sports.HOME_UPCOMING_LIMIT
+import org.imdtv.iptvtv.data.sports.homeUpcomingGames
 import org.imdtv.iptvtv.data.sports.LEAGUES
 import org.imdtv.iptvtv.data.sports.League
 import org.imdtv.iptvtv.data.sports.Match
@@ -89,6 +94,39 @@ class SportsViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Today's games from SportsHub's last saved fetch: no network, no channel lookups (Home's event check). */
     suspend fun savedToday(): List<Game> = espn.day(dayLeagues(gameSports()), LocalDate.now(), cacheOnly = true)?.value.orEmpty()
+
+    /** Home: fetch only explicitly followed competitions, one date at a time, independently of SportsHub's screen.
+     * Publish cached data first, then refresh progressively. Stop once the first 12 games are known; never scan more than a week. */
+    suspend fun pollHomeUpcoming(leagueIds: Set<String>, publish: (List<Game>) -> Unit) {
+        val leagues = LEAGUES.filter { it.id in leagueIds }
+        if (leagues.isEmpty()) return
+        val zone = java.time.ZoneId.systemDefault()
+        val byDay = linkedMapOf<LocalDate, List<Game>>()
+        fun candidates() = homeUpcomingGames(byDay.values.flatten(), leagueIds, System.currentTimeMillis())
+        suspend fun scan(today: LocalDate, cacheOnly: Boolean) {
+            val dates = (0 until HOME_UPCOMING_DAYS).map { today.plusDays(it.toLong()) }
+            byDay.keys.retainAll(dates.toSet())
+            for (day in dates) {
+                currentCoroutineContext().ensureActive()
+                // The existing day API returns some US-date fixtures on the following local day; retain results
+                // from each response and deduplicate, but stop only after the last displayed start is on a scanned day.
+                val answer = espn.day(leagues, day, cacheOnly = cacheOnly, quiet = leagues.toSet())
+                currentCoroutineContext().ensureActive()
+                if (answer != null) byDay[day] = answer.value
+                val next = candidates()
+                publish(next)
+                val end = day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+                if (next.size >= HOME_UPCOMING_LIMIT && next.last().start < end) break
+            }
+        }
+        scan(LocalDate.now(zone), cacheOnly = true)
+        while (true) {
+            scan(LocalDate.now(zone), cacheOnly = false)
+            val now = System.currentTimeMillis()
+            val first = candidates().firstOrNull()?.start ?: (now + 10 * 60_000L)
+            delay((first - now).coerceIn(30_000L, 10 * 60_000L))
+        }
+    }
 
     fun leagues(s: Sport) = LEAGUES.filter { it.sport == s }
 

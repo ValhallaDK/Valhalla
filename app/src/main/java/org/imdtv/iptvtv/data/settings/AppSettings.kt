@@ -139,11 +139,11 @@ enum class TopMenuStyle(@StringRes val labelRes: Int) { ICON_NAME(R.string.set_a
 /** Home's rows, in their order on the page: key and title. */
 val HOME_ROWS = listOf("radar" to R.string.home_row_radar, "movies" to R.string.home_row_movies, "series" to R.string.home_row_series, "favourites" to R.string.home_row_favourites,
     "soon" to R.string.home_row_soon, "tonight" to R.string.home_row_tonight,
-    "sport" to R.string.home_row_sport, "recent" to R.string.home_row_recent, "multiview" to R.string.home_row_multiview)
+    "sport" to R.string.home_row_sport, "upcoming" to R.string.home_row_upcoming, "recent" to R.string.home_row_recent, "multiview" to R.string.home_row_multiview)
 
 /** Home's content rows top to bottom: the saved order ([AppSettings.homeOrder]), unknown keys dropped and any missing row added at the end. */
 fun homeRowOrder(saved: List<String>): List<String> {
-    val all = listOf("radar", "sport", "favourites", "soon", "tonight", "recent", "movies", "series") // Radar first on the default Home
+    val all = listOf("radar", "sport", "upcoming", "favourites", "soon", "tonight", "recent", "movies", "series") // Radar first on the default Home
     return saved.filter { it in all }.distinct() + all.filter { it !in saved }
 }
 
