@@ -625,25 +625,25 @@ class LiveViewModel(app: Application) : AndroidViewModel(app) {
             now.map { it / 300_000L }.distinctUntilChanged(),
             c.db.epgDao().observeGuideVersion(),
         ) { rows, opts, _, _ -> rows to opts }.mapLatest { (rows, opts) ->
-            if (!opts.enabled) org.imdtv.iptvtv.data.repo.HomeTvSchedule() else {
+            if (!opts.enabled) org.imdtv.iptvtv.data.repo.HomeTvSchedule(ready = true) else {
                 delay(500)
                 try {
                     org.imdtv.iptvtv.data.repo.HomeTvScheduleRepository(c.db).load(rows, opts, System.currentTimeMillis())
                 } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                  catch (e: Exception) { android.util.Log.w("ValhallaHome", "Local schedule unavailable", e); org.imdtv.iptvtv.data.repo.HomeTvSchedule() }
+                  catch (e: Exception) { android.util.Log.w("ValhallaHome", "Local schedule unavailable", e); org.imdtv.iptvtv.data.repo.HomeTvSchedule(ready = true) }
             }
         }.onStart { emit(org.imdtv.iptvtv.data.repo.HomeTvSchedule()) }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(stopTimeoutMillis = 0, replayExpirationMillis = 0), org.imdtv.iptvtv.data.repo.HomeTvSchedule())
 
     /** Home › Sport On Now: the channels of the active playlist's visible live categories named like "Sport" (as the naijaping fork). */
-    // Eagerly, from app start: worked out only when Home opened, a cold start showed Home before its sport row (user, 18 Dec).
+    // The shared Home schedule now provides both live and upcoming sport. Keep the legacy flow lazy for other callers.
     val homeSportChannels: StateFlow<List<ChannelEntity>> = providerId.mapLatest { p -> p?.let { c.db.channelDao().sportChannels(it, 300) }.orEmpty() }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     /** What's on now on [homeSportChannels] (a minute's window: 300 channels' 12 hours took ~2.5 s); null until first worked out. */
     val homeSportNow: StateFlow<Map<Long, List<GuideProgramme>>?> =
         combine(homeSportChannels, now, c.db.epgDao().observeGuideVersion()) { l, n, _ -> l to n }
             .mapLatest { (list, n) -> guide.programmes(list, n, n + 60_000L) }
-            .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     /** Home: now and next for its favourite and recent channels, refreshed with the guide. */
     val homeProgrammes: StateFlow<Map<Long, List<GuideProgramme>>> =

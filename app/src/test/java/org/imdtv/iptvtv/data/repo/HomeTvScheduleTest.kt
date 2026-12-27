@@ -47,6 +47,22 @@ class HomeTvScheduleTest {
             10 * minute, 60 * minute, emptySet()).map { it.p.title })
     }
 
+    @Test fun liveSportExcludesUpcomingFinishedReplaysNewsAndGenericShows() {
+        val dr = ch(1, "DR1"); val sport = ch(2, "TV3 Sport"); val copy = ch(3, "TV3 Sport 4K"); val news = ch(4,"News"); val replay = ch(5,"Sport X"); val later = ch(6,"Sport Y")
+        val schedules = mapOf(1L to listOf(p("Direkte håndbold: Danmark – Sverige", 10, 90)),
+            2L to listOf(p("Arsenal v Chelsea", 20, 90)), 3L to listOf(p("Arsenal v Chelsea", 20, 90)),
+            4L to listOf(p("Live: nyheder", 15, 60)), 5L to listOf(p("Live NFL replay", 15, 60)),
+            6L to listOf(p("Premier League", 10, 15), p("Live Test Cricket", 60, 90)))
+        val channels = listOf(dr, sport, copy, news, replay, later)
+        val live = homeLiveSport(channels, schedules, 30 * minute, setOf(2L,3L,5L,6L))
+        assertEquals(listOf("Arsenal v Chelsea", "Direkte håndbold: Danmark – Sverige"), live.map { it.p.title })
+        assertEquals(listOf("Live Test Cricket"), homeTvStarts(channels, schedules, 30 * minute + 1, 90 * minute, setOf(2L,3L,5L,6L), onlySport = true).map { it.p.title })
+        assertFalse(isHomeLiveSportEvent(p("Sportsnyheder", 10), true))
+        assertFalse(isHomeLiveSportEvent(p("NFL Fantasy", 10), true))
+        assertFalse(isHomeLiveSportEvent(p("Fodbold: genudsendelse", 10), true))
+        assertTrue(isHomeLiveSportEvent(p("Direkte: Tour de France", 10), false))
+    }
+
     @Test fun sportAndDanishRowsChooseDifferentUpcomingProgrammesAndRespectAgeFilters() {
         val dr = ch(1, "DR1"); val tv2 = ch(2, "TV 2"); val sport = ch(3, "TV3 Sport")
         val channels = listOf(dr, tv2, sport)

@@ -9,7 +9,7 @@ import org.imdtv.iptvtv.data.sports.homeGameKey
 import org.imdtv.iptvtv.ui.home.ChannelCard
 import org.imdtv.iptvtv.ui.home.UpcomingGameCard
 import org.imdtv.iptvtv.ui.home.followedUpcomingGames
-import org.imdtv.iptvtv.ui.home.homeTvStartRows
+import org.imdtv.iptvtv.ui.home.homeTvWidgets
 import org.imdtv.iptvtv.ui.sports.SportsViewModel
 import org.imdtv.iptvtv.ui.sports.raceTitle
 import org.imdtv.iptvtv.ui.live.GuideState
@@ -340,7 +340,7 @@ private fun QHome(live: LiveViewModel, vod: VodViewModel, sports: SportsViewMode
     val settings by live.settings.collectAsState()
     val radarFeed by live.homeRadar.collectAsState()
     val tvSchedule by live.homeTvSchedule.collectAsState()
-    val tvStarts = remember(tvSchedule, settings, now) { homeTvStartRows(tvSchedule, settings, now) }
+    val tvStarts = homeTvWidgets(tvSchedule, settings, sports, now)
     val matches = followedUpcomingGames(sports, settings, now)
     fun tvKey(row: String, pick: GuideHit) = "$row:${pick.ch.id}:${pick.p.start}"
     fun gameKey(game: Game) = "upcoming:${homeGameKey(game)}"
@@ -443,9 +443,10 @@ private fun QHome(live: LiveViewModel, vod: VodViewModel, sports: SportsViewMode
                     LazyRow(state = androidx.compose.foundation.lazy.rememberLazyListState(rowState(kr)), horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(start = 16.dp, end = 40.dp, top = 6.dp, bottom = 6.dp)) {
                         itemsIndexed(row.picks, key = { _, pick -> tvKey(row.key, pick) }) { _, pick ->
                             val ctx = androidx.compose.ui.platform.LocalContext.current
-                            ChannelCard(pick.ch, pick.p, now, clockTime(pick.p.start) + " · " + pick.ch.displayName(strip), logoSource,
+                            val timing = if (row.live) "" else clockTime(pick.p.start) + " · "
+                            ChannelCard(pick.ch, pick.p, now, timing + pick.ch.displayName(strip), logoSource,
                                 if (target == tvKey(row.key, pick)) Modifier.focusRequester(first) else Modifier,
-                                onFocused = { hero = pick }) {
+                                liveSport = row.live, onFocused = { hero = pick }) {
                                 live.qHomeKey = tvKey(row.key, pick)
                                 val at = System.currentTimeMillis()
                                 when {

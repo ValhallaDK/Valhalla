@@ -55,6 +55,7 @@ import org.imdtv.iptvtv.data.catalogue.displayName
 import org.imdtv.iptvtv.data.db.ChannelEntity
 import org.imdtv.iptvtv.data.model.Kind
 import org.imdtv.iptvtv.data.repo.GuideProgramme
+import org.imdtv.iptvtv.data.repo.isHomeLiveSportEvent
 import org.imdtv.iptvtv.data.sports.Game
 import org.imdtv.iptvtv.data.sports.homeGameKey
 import org.imdtv.iptvtv.ui.dayDate
@@ -82,23 +83,12 @@ import org.imdtv.iptvtv.ui.vod.VodViewModel
 import org.imdtv.iptvtv.ui.vod.progressFraction
 
 private const val HOUR = 3_600_000L
-private val NOT_EVENT = Regex("""(?i)\b(highlights?|hlts|review|replay|rewind|classics?|preview|reaction)\b""")
-private val LIVE_MARK = Regex("""(?i)^\W*live\b|\blive\s*[:|-]""")
-private val FIXTURE = Regex("""(?i)\S\s+(?:v|vs\.?|versus)\s+\S""")
 
 /**
  * Sport On Now shows events, not a sport channel's news or magazine shows (user, 18 Dec): a title marked live, a fixture
  * ("Arsenal v Spurs"), or a game SportsHub has in progress. Highlights, reviews and replays never.
  */
-internal fun isSportEvent(p: GuideProgramme, playing: List<org.imdtv.iptvtv.data.sports.Game>): Boolean {
-    if (NOT_EVENT.containsMatchIn(p.title)) return false
-    if (LIVE_MARK.containsMatchIn(p.title) || FIXTURE.containsMatchIn(p.title)) return true
-    // Short titles ("MNF", "FNF") carry the fixture in the description instead.
-    val d = p.desc.orEmpty()
-    if (LIVE_MARK.containsMatchIn(d) || FIXTURE.containsMatchIn(d) && !NOT_EVENT.containsMatchIn(d)) return true
-    val text = p.title + ". " + p.desc.orEmpty()
-    return playing.any { g -> org.imdtv.iptvtv.data.sports.gameMatch(text, g.home, g.away) != null }
-}
+internal fun isSportEvent(p: GuideProgramme, playing: List<org.imdtv.iptvtv.data.sports.Game>): Boolean = isHomeLiveSportEvent(p, true, playing)
 
 /** The programme on [ch] at [now], from now-and-next [progs]. */
 internal fun onNow(progs: Map<Long, List<GuideProgramme>>, ch: ChannelEntity, now: Long) = progs[ch.id]?.firstOrNull { it.start <= now && now < it.stop }
@@ -142,20 +132,8 @@ fun HomeScreen(live: LiveViewModel, vod: VodViewModel, sports: org.imdtv.iptvtv.
     val logoSource by live.logoSource.collectAsState()
     val previewingId by live.previewingId.collectAsState()
 
-    // Sport On Now (approach taken from the naijaping fork, user 18 Dec): what's on now on the channels of the visible live
-    // categories named like "Sport". One query and the guide, so it's there at once; SportsHub's game lookups took seconds each.
-    val sportOn = "sport" !in hidden
-    val sportChannels by live.homeSportChannels.collectAsState()
-    val sportNow by live.homeSportNow.collectAsState()
-    // shortcut: saved games only (SportsHub's full poll made the app crawl); a game shows here once SportsHub has fetched it.
-    val games by produceState(emptyList<org.imdtv.iptvtv.data.sports.Game>(), sportOn, settings.sportsTab) { if (sportOn && settings.sportsTab) value = sports.savedToday() }
-    val sport = remember(sportOn, sportChannels, sportNow, games, now) {
-        val playing = games.filter { it.state != org.imdtv.iptvtv.data.sports.GameState.POST && it.start <= now && now - it.start < 4 * 3_600_000L } // saved states go stale: started, not finished, within 4 h
-        if (!sportOn) emptyList() else sportChannels.mapNotNull { ch -> sportNow?.let { onNow(it, ch, now) }?.takeIf { isSportEvent(it, playing) }?.let { ch to it } }.take(20)
-    }
-
     val upcoming = followedUpcomingGames(sports, settings, now)
-    val tvStarts = remember(tvSchedule, settings, now) { homeTvStartRows(tvSchedule, settings, now) }
+    val tvStarts = homeTvWidgets(tvSchedule, settings, sports, now)
 
     val radarOptions = remember(settings) { RadarOptions.from(settings) }
     val radar = remember(radarFeed, now, radarOptions) {
@@ -167,10 +145,9 @@ fun HomeScreen(live: LiveViewModel, vod: VodViewModel, sports: org.imdtv.iptvtv.
         movies?.takeIf { it.isNotEmpty() && "movies" !in hidden }?.let { HomeRow("movies", R.string.home_row_movies, posters = it) },
         series?.takeIf { it.isNotEmpty() && "series" !in hidden }?.let { HomeRow("series", R.string.home_row_series, posters = it) },
         favourites.takeIf { it.isNotEmpty() && "favourites" !in hidden }?.let { l -> HomeRow("favourites", R.string.home_row_favourites, l.map { it to onNow(progs, it, now) }) },
-        sport.takeIf { it.isNotEmpty() }?.let { l -> HomeRow("sport", R.string.home_row_sport, l) },
         upcoming.takeIf { it.isNotEmpty() }?.let { HomeRow("upcoming", R.string.home_row_upcoming, matches = it) },
         recents.takeIf { it.isNotEmpty() && "recent" !in hidden }?.let { l -> HomeRow("recent", R.string.home_row_recent, l.map { it to onNow(progs, it, now) }) },
-    ).plus(tvStarts.map { row -> HomeRow(row.key, row.title, row.picks.map { it.ch to it.p }, later = true) }).let { built -> val order = org.imdtv.iptvtv.data.settings.homeRowOrder(settings.homeOrder); built.sortedBy { order.indexOf(it.key) } }
+    ).plus(tvStarts.map { row -> HomeRow(row.key, row.title, row.picks.map { it.ch to it.p }, later = !row.live) }).let { built -> val order = org.imdtv.iptvtv.data.settings.homeRowOrder(settings.homeOrder); built.sortedBy { order.indexOf(it.key) } }
     val multi = "multiview" !in hidden
     // OK on a programme still to come offers Record and Remind me, as in the guide.
     val menus = remember(live) { org.imdtv.iptvtv.ui.live.GuideState(live, 0, androidx.compose.foundation.lazy.LazyListState(), false, previews = false) }
@@ -202,7 +179,7 @@ fun HomeScreen(live: LiveViewModel, vod: VodViewModel, sports: org.imdtv.iptvtv.
     // placed once; a row arriving later slots in without moving it (user's recording, 18 Dec: focus jumped as rows came in).
     var waited by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { delay(1_000); waited = true }
-    val settled = loaded && (sportNow != null || !sportOn) || waited
+    val settled = loaded && (tvSchedule.ready || "sport" in hidden) || waited
     // A row arriving above after that (it was added off screen, user 18 Dec) brings Home back to its top, until a key is pressed.
     var touched by remember { mutableStateOf(false) }
     LaunchedEffect(settled, rows.firstOrNull()?.key, targetRow, target) { if (settled && !touched) { col.scrollToItem(targetRow); androidx.compose.runtime.withFrameNanos { }; runCatching { first.requestFocus() } } }
@@ -222,7 +199,7 @@ fun HomeScreen(live: LiveViewModel, vod: VodViewModel, sports: org.imdtv.iptvtv.
         Preview(live, visible = previewingId != null, screen = screen, edge = if (backdrop != null) PreviewEdge.RIM else PreviewEdge.FADE, flatBg = colors.bg.first().takeIf { friend },
             modifier = Modifier.align(Alignment.TopEnd).then(if (backdrop != null) Modifier.padding(top = 80.dp, end = 30.dp).size(352.dp, 198.dp) else Modifier.size(530.dp, 300.dp)))
         Box(Modifier.padding(start = start, top = 22.dp).offset(x = if (friend) (-14).dp else 0.dp)) { nav() } // the clock's own inset, so it lines up with the text below
-        HomeHero(hero, heroCh, progs + sportNow.orEmpty(), now, strip, vod, Modifier.padding(start = start, top = 84.dp).width(if (friend) 456.dp else 520.dp))
+        HomeHero(hero, heroCh, progs + tvSchedule.near, now, strip, vod, Modifier.padding(start = start, top = 84.dp).width(if (friend) 456.dp else 520.dp))
 
         LazyColumn(Modifier.padding(top = 260.dp).fillMaxSize(), col, contentPadding = PaddingValues(bottom = 120.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (settled && rows.isEmpty()) item("empty") {
@@ -255,11 +232,11 @@ fun HomeScreen(live: LiveViewModel, vod: VodViewModel, sports: org.imdtv.iptvtv.
                             }
                             val ctx = androidx.compose.ui.platform.LocalContext.current
                             ChannelCard(ch, p, now, timing + ch.displayName(strip), logoSource, if (keyOf(r, i) == target) Modifier.focusRequester(first) else Modifier,
-                                note = note, onFocused = { hero = if ((r.later || pick != null) && p != null) GuideHit(ch, p) else ch }) {
+                                note = note, liveSport = r.key == "sport", onFocused = { hero = if ((r.later || pick != null) && p != null) GuideHit(ch, p) else ch }) {
                                 live.homeKey = keyOf(r, i)
                                 val at = System.currentTimeMillis()
                                 when {
-                                    pick != null && p != null && p.stop <= at -> android.widget.Toast.makeText(ctx, R.string.radar_expired, android.widget.Toast.LENGTH_SHORT).show()
+                                    (pick != null || r.key == "sport") && p != null && p.stop <= at -> android.widget.Toast.makeText(ctx, R.string.radar_expired, android.widget.Toast.LENGTH_SHORT).show()
                                     p != null && (r.later || (pick != null && p.start > at)) -> menus.menu = org.imdtv.iptvtv.ui.live.GuideMenu.Programme(ch, p)
                                     else -> onFullScreen(ch)
                                 }
@@ -354,7 +331,7 @@ internal fun UpcomingGameCard(game: Game, modifier: Modifier, onFocused: () -> U
 /** A channel on Home: its logo on a glass tile, then its name, the programme on now and how far through it is. */
 @Composable
 internal fun ChannelCard(ch: ChannelEntity, p: GuideProgramme?, now: Long, name: String, logoSource: List<org.imdtv.iptvtv.data.settings.LogoKind>, modifier: Modifier,
-                        note: String? = null, onFocused: () -> Unit, onClick: () -> Unit) {
+                        note: String? = null, liveSport: Boolean = false, onFocused: () -> Unit, onClick: () -> Unit) {
     FocusBox(onClick = onClick, onFocused = onFocused, modifier = modifier) { f ->
         Column(Modifier.width(196.dp)) {
             Box(Modifier.fillMaxWidth().height(110.dp).clip(RoundedCornerShape(10.dp)).glass(RoundedCornerShape(10.dp)).background(LocalTheme.current.let { if (it.id.isPremium) it.colors.vodCard else Color(0x26FFFFFF) })
@@ -367,6 +344,8 @@ internal fun ChannelCard(ch: ChannelEntity, p: GuideProgramme?, now: Long, name:
                         ChannelLogo(ch, logoSource, Modifier.fillMaxSize())
                     }
                 } else ChannelLogo(ch, logoSource, Modifier.fillMaxSize().padding(18.dp))
+                if (liveSport) Text(stringResource(R.string.radar_live).uppercase(), fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color.White,
+                    modifier = Modifier.align(Alignment.TopEnd).padding(7.dp).clip(RoundedCornerShape(5.dp)).background(Color(0xFFC62828)).padding(horizontal = 7.dp, vertical = 3.dp))
             }
             Text(p?.title ?: name, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
             Text(name, fontSize = 11.sp, color = LocalTheme.current.colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
