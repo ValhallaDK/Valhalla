@@ -2,6 +2,9 @@ package org.imdtv.iptvtv.data.source
 
 import org.imdtv.iptvtv.R
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -153,7 +156,9 @@ class XtreamSource(
             c.categoryId?.let { Category(it, c.categoryName ?: it, kind) }
         }
 
-    override suspend fun liveCategories() = categories("get_live_categories", Kind.LIVE)
+    // A source instance is scoped to a catalogue sync. Reuse the categories already fetched by that sync.
+    private var fetchedLiveCategories: List<Category>? = null
+    override suspend fun liveCategories() = categories("get_live_categories", Kind.LIVE).also { fetchedLiveCategories = it }
     override suspend fun vodCategories() = categories("get_vod_categories", Kind.MOVIE)
     override suspend fun seriesCategories() = categories("get_series_categories", Kind.SERIES)
 
@@ -186,10 +191,18 @@ class XtreamSource(
         val have = all.mapNotNullTo(HashSet()) { it.categoryId }
         val seen = all.mapNotNullTo(HashSet()) { it.streamId }
         // shortcut: at most 40 empty categories asked, so a panel full of empty ones isn't hit hundreds of times; raise if one needs more.
-        val empty = runCatching { liveCategories() }.getOrDefault(emptyList()).map { it.remoteId }.filter { it !in have }.take(40)
-        return empty.flatMap { id ->
-            try { list("get_live_streams", XLiveStream.serializer(), "category_id" to id).map { if (it.categoryId == null) it.copy(categoryId = id) else it } }
+        val categories = fetchedLiveCategories ?: try { liveCategories() }
             catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { emptyList() }
+        val empty = categories.map { it.remoteId }.filter { it !in have }.take(40)
+        suspend fun fetch(id: String) = list("get_live_streams", XLiveStream.serializer(), "category_id" to id)
+            .map { if (it.categoryId == null) it.copy(categoryId = id) else it }
+        suspend fun tryFetch(id: String): List<XLiveStream>? =
+            try { fetch(id) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { null }
+        // Keep concurrency small (two metadata requests, not video streams). Some panels reject concurrent
+        // requests, so retry failed requests sequentially rather than silently dropping their channels.
+        return empty.chunked(2).flatMap { ids ->
+            val rows = coroutineScope { ids.map { id -> async { tryFetch(id) } }.awaitAll() }
+            ids.zip(rows).flatMap { (id, result) -> result ?: tryFetch(id).orEmpty() }
         }.filter { it.streamId != null && seen.add(it.streamId) }
             .also { if (it.isNotEmpty()) android.util.Log.i("Xtream", "${it.size} live channels only given per category (${empty.size} asked)") }
     }

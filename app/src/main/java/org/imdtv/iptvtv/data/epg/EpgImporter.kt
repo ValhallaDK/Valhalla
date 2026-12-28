@@ -21,12 +21,14 @@ import java.util.zip.GZIPInputStream
 
 /**
  * Runs [block], twice more after a momentary network failure (a DNS miss, "Unable to resolve host epgshare01.online" and fine
- * seconds later; a refused or timed-out connection). HTTP errors aren't retried.
+ * seconds later; a refused or timed-out connection). Temporary gateway failures are also retried.
  */
+private class EpgTransientHttpError(code: Int) : IOException("EPG request failed: HTTP $code")
+
 suspend fun <T> retryNetwork(what: String, waits: List<Long> = listOf(2_000L, 5_000L), block: () -> T): T {
     for (wait in waits) {
         try { return block() } catch (e: IOException) {
-            if (e !is java.net.UnknownHostException && e !is java.net.SocketException && e !is java.net.SocketTimeoutException && e !is javax.net.ssl.SSLException) throw e
+            if (e !is EpgTransientHttpError && e !is java.net.UnknownHostException && e !is java.net.SocketException && e !is java.net.SocketTimeoutException && e !is javax.net.ssl.SSLException) throw e
             Log.w(EpgImporter.TAG, "$what: $e, retrying in ${wait / 1000} s")
             kotlinx.coroutines.delay(wait)
         }
@@ -67,6 +69,7 @@ class EpgImporter(
                 val request = Request.Builder().url(url).header("Cache-Control", "no-cache").apply { agent?.let { header("User-Agent", it) } }.build()
                 retryNetwork(logUrl(source.url)) {
                     http.newCall(request).execute().use { resp ->
+                        if (resp.code in listOf(408, 500, 502, 503, 504)) throw EpgTransientHttpError(resp.code)
                         if (!resp.isSuccessful) throw IOException("EPG request failed: HTTP ${resp.code} ${resp.message}")
                         // For Send logs (#76): an old guide, from the provider or a cache on the way?
                         Log.i(TAG, "Guide answer ${logUrl(source.url)}: agent ${if (agent == null) "default" else "playlist's"}, " +
@@ -134,6 +137,10 @@ class EpgImporter(
                 },
             )
             if (batch.isNotEmpty()) { sink(ArrayList(batch)); stored += batch.size }
+            // Never replace a still-useful guide with a valid-looking but empty/outdated provider response.
+            if (stored == 0 && db.programmeDao().hasUpcomingForGeneration(source.id, shown, t)) {
+                throw IOException("EPG contains no programmes in the selected period; previous guide kept")
+            }
             db.runInTransaction {
                 db.epgDao().deleteChannelsBlocking(source.id)
                 channels.map { c -> genres[c.xmltvId]?.let { c.copy(genre = org.imdtv.iptvtv.data.repo.mainGenre(it)?.name) } ?: c }.chunked(batchSize).forEach { db.epgDao().insertChannelsBlocking(it) }

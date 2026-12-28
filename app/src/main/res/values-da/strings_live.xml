@@ -170,7 +170,7 @@
     <string name="live_shift_back">Spol tilbage</string>
     <string name="live_shift_forward">Spol frem</string>
     <string name="live_no_channels">Denne playliste har ingen livekanaler. Kontrollér den i Indstillinger › Playlister.</string>
-    <string name="live_guide_waiting">"  Guideopdatering afventer internetforbindelse"</string>
+    <string name="live_guide_waiting">"  Guideopdatering afventer opstart"</string>
     <string name="live_guide_retry">"  Guideopdatering mislykkedes. Prøver igen kl. %1$s"</string>
     <string name="live_rail_pick_playlist">Skift playliste</string>
     <string name="tt_fastext_categories">◀ Kategorier</string>

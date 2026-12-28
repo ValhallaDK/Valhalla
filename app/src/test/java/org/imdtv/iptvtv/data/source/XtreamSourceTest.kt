@@ -66,6 +66,16 @@ class XtreamSourceTest {
         assertEquals(5, all.size)
     }
 
+    @Test
+    fun liveCatalogueDoesNotFetchCategoriesTwice() = runTest {
+        val src = source()
+        src.liveCategories()
+        assertEquals(5, src.liveChannels().size)
+        val actions = List(server.requestCount) { server.takeRequest().requestUrl!!.queryParameter("action") }
+        assertEquals(1, actions.count { it == "get_live_categories" })
+        assertEquals(2, actions.count { it == "get_live_streams" }) // whole list plus the missing category
+    }
+
     /** #75: an archive with no length is still catch-up. */
     @Test
     fun catchUpDays() = runTest {

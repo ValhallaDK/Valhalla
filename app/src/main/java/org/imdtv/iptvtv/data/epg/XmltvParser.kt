@@ -64,11 +64,16 @@ class XmltvParser {
         p.setFeature(RELAXED, true)
         p.setInput(input, null)
         var skipped = 0
+        var sawRoot = false
         var sawRootEnd = false
         var event = p.eventType
         while (event != XmlPullParser.END_DOCUMENT) {
-            if (event == XmlPullParser.END_TAG && p.depth == 1) sawRootEnd = true
+            if (event == XmlPullParser.END_TAG && p.depth == 1 && p.name == "tv") sawRootEnd = true
             if (event == XmlPullParser.START_TAG) {
+                if (p.depth == 1) {
+                    if (p.name != "tv" || sawRoot) throw org.xmlpull.v1.XmlPullParserException("Response is not an XMLTV guide")
+                    sawRoot = true
+                }
                 when (p.name) {
                     "channel" -> readChannel(p)?.let(onChannel)
                     "programme" -> {
@@ -87,7 +92,7 @@ class XmltvParser {
             event = p.next()
         }
         // Relaxed mode tolerates EOF anywhere; a missing root end tag means a truncated download.
-        if (!sawRootEnd) throw org.xmlpull.v1.XmlPullParserException("Truncated XMLTV document")
+        if (!sawRoot || !sawRootEnd) throw org.xmlpull.v1.XmlPullParserException("Truncated XMLTV document")
         return skipped
     }
 

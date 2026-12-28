@@ -91,13 +91,13 @@ class CatalogueSync(
         val liveSaved = if (live.items > 0) "${n(live.items)} channels" else ""
         onProgress("Downloading movies…" + if (liveSaved.isEmpty()) "" else " · $liveSaved saved")
         val vod = kind(Kind.MOVIE, source::vodCategories) { cats ->
-            val lib = byLibrary(cats, { db.movieDao().byCategory(providerId) }, since, { it.remoteId }, { d, t -> step(Kind.MOVIE, "Downloading movies", d, t, liveSaved) }) { c, s, f -> source.moviesIn(c, s, f) }
+            val lib = if (bulkIptv(source)) null else byLibrary(cats, { db.movieDao().byCategory(providerId) }, since, { it.remoteId }, { d, t -> step(Kind.MOVIE, "Downloading movies", d, t, liveSaved) }) { c, s, f -> source.moviesIn(c, s, f) }
             syncMovies(providerId, cats, lib?.items ?: source.movies(), lib?.keep.orEmpty()) { d, t -> step(Kind.MOVIE, "Saving movies", d, t, liveSaved) }
         }
         val vodSaved = listOf(liveSaved, if (vod.items > 0) "${n(vod.items)} movies" else "").filter { it.isNotEmpty() }.joinToString(", ")
         onProgress("Downloading series…" + if (vodSaved.isEmpty()) "" else " · $vodSaved saved")
         val ser = kind(Kind.SERIES, source::seriesCategories) { cats ->
-            val lib = byLibrary(cats, { db.seriesDao().byCategory(providerId) }, since, { it.remoteId }, { d, t -> step(Kind.SERIES, "Downloading series", d, t, vodSaved) }) { c, s, f -> source.seriesIn(c, s, f) }
+            val lib = if (bulkIptv(source)) null else byLibrary(cats, { db.seriesDao().byCategory(providerId) }, since, { it.remoteId }, { d, t -> step(Kind.SERIES, "Downloading series", d, t, vodSaved) }) { c, s, f -> source.seriesIn(c, s, f) }
             syncSeries(providerId, cats, lib?.items ?: source.series(), lib?.keep.orEmpty()) { d, t -> step(Kind.SERIES, "Saving series", d, t, vodSaved) }
         }
         Kind.entries.forEach { if (!loads(it)) clear(providerId, it) } // switched off mid-sync; cheap when already empty
@@ -125,6 +125,11 @@ class CatalogueSync(
         val needed = itemCats.any { it == null || it !in known }
         return (if (needed) cats + Category(UNCATEGORISED, "Uncategorised", kind) else cats) to resolve
     }
+
+    // These sources have bulk endpoints, not per-library pages. Do not start a coroutine for every category
+    // just to receive null from the default moviesIn/seriesIn methods.
+    private fun bulkIptv(source: PlaylistSource) = source is org.imdtv.iptvtv.data.source.XtreamSource ||
+        source is org.imdtv.iptvtv.data.source.M3uSource || source is org.imdtv.iptvtv.data.source.StalkerSource
 
     private data class KindResult(val categories: Int, val items: Int, val newlyHidden: Int)
     private class Library<T>(val items: List<T>, val keep: Set<String>)

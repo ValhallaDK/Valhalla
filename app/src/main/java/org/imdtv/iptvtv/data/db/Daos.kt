@@ -500,6 +500,8 @@ abstract class ProgrammeDao {
     @Query("DELETE FROM programme WHERE sourceId = :sourceId") abstract suspend fun deleteForSource(sourceId: Long)
     /** Deletes programmes that ended before [t]. */
     @Query("DELETE FROM programme WHERE stop < :t") abstract suspend fun deleteBefore(t: Long)
+    @Query("SELECT EXISTS(SELECT 1 FROM programme WHERE sourceId = :sourceId AND gen = :gen AND stop > :now)")
+    abstract fun hasUpcomingForGeneration(sourceId: Long, gen: Int, now: Long): Boolean
     @Query("SELECT count(*) FROM programme") abstract suspend fun count(): Int
     /** Guide channels ("sourceId|xmltvId") whose last programme hasn't finished yet. The latest start per channel comes
      *  from the (epgChannelKey, start) index alone, then one row per channel: a full scan of every programme took 8–10 s. */

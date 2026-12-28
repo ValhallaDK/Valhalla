@@ -82,6 +82,11 @@ class XmltvParserTest {
         assertEquals(true, programmes.single().desc!!.startsWith("Cat"))
     }
 
+    @Test(expected = org.xmlpull.v1.XmlPullParserException::class)
+    fun rejectsAnHtmlErrorPageReturnedAs200() {
+        XmltvParser().parse("<html><body>Access denied</body></html>".byteInputStream(), {}, {})
+    }
+
     @Test(expected = Exception::class)
     fun truncatedBeforeRootEndThrows() {
         val xml = """<tv><programme start="20261108180000 +0000" stop="20261108183000 +0000" channel="a"><title>T</title></programme>"""

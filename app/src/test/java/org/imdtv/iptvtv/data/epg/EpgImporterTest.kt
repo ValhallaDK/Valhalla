@@ -168,6 +168,28 @@ class EpgImporterTest {
     }
 
     @Test
+    fun emptyGuideCannotEraseUpcomingProgrammes() = runTest {
+        server.enqueue(MockResponse().setBody(Buffer().write(fixture())))
+        server.enqueue(MockResponse().setBody("<tv></tv>"))
+        val src = source("/guide.xml")
+        importer().import(src, 7, 1)
+        val before = db.epgDao().source(src.id)
+        val result = runCatching { importer().import(src, 7, 1) }
+        org.junit.Assert.assertTrue(result.isFailure)
+        assertEquals(before, db.epgDao().source(src.id))
+        assertEquals(3, db.programmeDao().count())
+    }
+
+    @Test
+    fun transientGatewayErrorIsRetried() = runTest {
+        server.enqueue(MockResponse().setResponseCode(503))
+        server.enqueue(MockResponse().setBody(Buffer().write(fixture())))
+        val src = source("/guide.xml")
+        assertEquals(3, importer().import(src, 7, 1))
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test
     fun guideKeepsTheOldImportUntilTheNewOneIsComplete() = runTest {
         server.enqueue(MockResponse().setBody(Buffer().write(fixture())))
         server.enqueue(MockResponse().setBody(Buffer().write(fixture())))

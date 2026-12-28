@@ -10,10 +10,11 @@ import org.junit.Test
 
 class EpgRefreshWorkerTest {
     @Test
-    fun retriesOnlyWhenEverySourceFailed() {
-        assertTrue(EpgRefreshWorker.shouldRetry(attempted = 2, failed = 2))
-        assertFalse(EpgRefreshWorker.shouldRetry(attempted = 3, failed = 1)) // one dead feed mustn't re-import the good ones
-        assertFalse(EpgRefreshWorker.shouldRetry(attempted = 0, failed = 0))
+    fun partialFailuresRetryButSuccessfulSourcesAreSkipped() {
+        assertTrue(EpgRefreshWorker.retryOverdue(failed = 1, attempt = 0))
+        assertTrue(EpgRefreshWorker.importedThisRun(lastFetched = 2L, firstStart = 1L))
+        assertFalse(EpgRefreshWorker.importedThisRun(lastFetched = null, firstStart = 1L))
+        assertFalse(EpgRefreshWorker.retryOverdue(failed = 1, attempt = 4))
     }
 
     @Test
