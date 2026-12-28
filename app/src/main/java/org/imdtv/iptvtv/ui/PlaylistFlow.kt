@@ -163,7 +163,7 @@ fun WelcomeScreen(phoneForm: @Composable (Modifier) -> Unit, onRemote: () -> Uni
 
 /** A playlist being added or imported again. Back is as the button. */
 @Composable
-fun LoadingScreen(state: FormState, onLeave: () -> Unit, onWatchNow: (() -> Unit)? = null) {
+fun LoadingScreen(state: FormState, onWatchNow: (() -> Unit)? = null, onLeave: () -> Unit) {
     val load = state.load ?: return
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { withFrameNanos { }; runCatching { first.requestFocus() } }
