@@ -95,6 +95,16 @@ class SportsViewModel(app: Application) : AndroidViewModel(app) {
     /** Today's games from SportsHub's last saved fetch: no network, no channel lookups (Home's event check). */
     suspend fun savedToday(): List<Game> = espn.day(dayLeagues(gameSports()), LocalDate.now(), cacheOnly = true)?.value.orEmpty()
 
+    /** Home's two EPG rows use cached fixtures across their preferred competitions, even if SportsHub is on another sport. */
+    internal suspend fun savedHomeSportGames(now: Long): List<Game> {
+        val leagues = LEAGUES.filter { org.imdtv.iptvtv.data.repo.isPreferredHomeLeague(it) }
+        val local = java.time.Instant.ofEpochMilli(now).atZone(java.time.ZoneId.systemDefault())
+        val today = local.toLocalDate()
+        val days = listOfNotNull(today.minusDays(1).takeIf { local.hour < 4 }, today, today.plusDays(1).takeIf { local.hour >= 23 })
+        return days.flatMap { espn.day(leagues, it, cacheOnly = true)?.value.orEmpty() }
+            .distinctBy { it.league.id to it.id }
+    }
+
     /** Home: fetch only explicitly followed competitions, one date at a time, independently of SportsHub's screen.
      * Publish cached data first, then refresh progressively. Stop once the first 12 games are known; never scan more than a week. */
     suspend fun pollHomeUpcoming(leagueIds: Set<String>, publish: (List<Game>) -> Unit) {

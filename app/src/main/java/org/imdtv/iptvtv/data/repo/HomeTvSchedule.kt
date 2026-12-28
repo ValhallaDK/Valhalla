@@ -10,6 +10,10 @@ import org.imdtv.iptvtv.data.db.SQL_CHUNK
 import org.imdtv.iptvtv.data.search.GuideHit
 import org.imdtv.iptvtv.data.settings.AppSettings
 import org.imdtv.iptvtv.data.sports.Game
+import org.imdtv.iptvtv.data.sports.GameState
+import org.imdtv.iptvtv.data.sports.League
+import org.imdtv.iptvtv.data.sports.Region
+import org.imdtv.iptvtv.data.sports.Sport
 import org.imdtv.iptvtv.data.sports.gameMatch
 import java.time.Instant
 import java.time.ZoneId
@@ -97,6 +101,54 @@ private val SPORT_WORD = Regex("""(?iu)\b(?:fodbold|håndbold|haandbold|ishockey
 private val FIXTURE = Regex("""(?i)\S\s+(?:v|vs\.?|versus|mod|–|—|-)\s+\S""")
 private val LIVE_MARK = Regex("""(?iu)^\W*(?:live|direkte)\b|\b(?:live|direkte)\s*[:|–-]|\b(?:live coverage|direkte fra|sendes direkte|transmitteres direkte)\b""")
 private val RECORDED = Regex("""(?iu)\b(?:genudsend(?:else|es)|tidligere optaget|forskudt transmission|recorded earlier|tape delayed|on demand|encore|replay)\b""")
+
+/** The two Home sports widgets have a deliberately narrower scope than the TV guide and SportsHub.
+ * Match the competition, not the channel name: a sports channel can show many unrelated sports. */
+private val HOME_EUROPEAN_REGIONS = setOf(
+    Region.ENGLAND, Region.SCOTLAND, Region.IRELAND, Region.SPAIN, Region.GERMANY, Region.ITALY,
+    Region.FRANCE, Region.NETHERLANDS, Region.PORTUGAL, Region.BELGIUM, Region.TURKEY, Region.GREECE,
+    Region.AUSTRIA, Region.DENMARK, Region.NORWAY, Region.SWEDEN, Region.EUROPE,
+)
+internal fun isPreferredHomeLeague(league: League): Boolean = when (league.sport) {
+    Sport.FOOTBALL -> league.region in HOME_EUROPEAN_REGIONS || league.slug in setOf("uefa.euro", "uefa.euroq", "uefa.nations", "fifa.worldq.uefa")
+    Sport.HOCKEY -> league.slug == "nhl" || league.region in setOf(Region.DENMARK, Region.SWEDEN, Region.NORWAY)
+    Sport.F1 -> league.slug == "f1"
+    Sport.MMA -> league.slug == "ufc"
+    else -> false
+}
+
+// Explicit competition names in broadcasters' EPG, including common Danish/Swedish/Norwegian labels.
+// A bare "football", "hockey", "MMA" or "live" is not sufficient geographic/competition evidence.
+private val HOME_ALLOWED = Regex("""(?iu)\b(?:uefa|champions league|europa league|conference league|premier league|efl(?: championship| league (?:one|two)| cup| trophy)?|english championship|fa cup|carabao cup|community shield|scottish (?:premiership|cup|league cup)|(?:3f )?superliga(?:en)?|danish superliga|nordicbet liga(?:en)?|(?:dansk |danish )1\.?\s*division|1\.?\s*division i fodbold|oddset pokalen|dbu pokalen|la ?liga(?: 2)?|copa del rey|supercopa|bundesliga|dfb.pokal|serie [ab]|coppa italia|supercoppa|ligue [12]|coupe de france|eredivisie|primeira liga|taça de portugal|jupiler pro league|belgian pro league|süper lig|super lig|greek super league|allsvenskan|superettan|eliteserien|obos.ligaen|svenska cupen|scottish football|european championship|european (?:world cup |euro )?qualif\w*|euro (?:qualif\w*|20\d\d)|em.kvalifikation|nations league|nhl|national hockey league|shl|swedish hockey league|hockeyallsvenskan|hockeyettan|metal liga(?:en)?|metalligaen|dansk ishockey|danish ice hockey|svensk ishockey|norsk ishockey|norwegian (?:ice )?hockey|elitehockeyligaen|fjordkraft.ligaen|get.ligaen|formula[ -]?1|formel[ -]?1|f1|ufc|ultimate fighting championship)\b""")
+private val HOME_OTHER_SPORT = Regex("""(?iu)\b(?:håndbold|haandbold|handboll|håndball|handball|ehf|rugby|cricket|basketball|nba|wnba|nfl|american football|amerikansk fodbold|baseball|mlb|darts|pdc|snooker|tennis|golf|badminton|cykling|cycling|boksning|boxing|wwe|wrestling|pfl|bellator|one championship|motogp|nascar|indycar|formula[ -]?(?:2|3|e)|formel[ -]?(?:2|3|e)|f1 academy|f2|f3|volleyball|floorball|innebandy|bandy|atletik|athletics|ski jumping|skiskydning|biathlon|khl|ahl|echl|ncaa|college hockey|liiga|mestis|del hockey|swiss hockey|iihf|hockey world cup|ishockey.vm)\b""")
+private val HOME_OTHER_FOOTBALL = Regex("""(?iu)\b(?:afc champions league|caf champions league|concacaf|conmebol|afc asian cup|asia(?:n)? cup|africa cup|copa america|copa américa|copa libertadores|copa sudamericana|club world cup|mls|nwsl|liga mx|saudi (?:pro|arabian) league|j[ .-]?league|a[ .-]?league|chinese super league|indian (?:super|premier) league|south african premiership|brasileir[aã]o|brazilian serie [ab]|argentine liga|mexican liga|fifa world cup|world cup|vm i fodbold|fifa club world cup)\b""")
+private val HOME_EURO_QUALIFIER = Regex("""(?iu)\b(?:uefa|european|europ(?:æisk|ean|a))\b.*\b(?:qualif\w*|kvalif\w*)\b|\b(?:world cup|vm)\b.*\b(?:qualif\w*|kvalif\w*)\b.*\b(?:uefa|europe|europa)\b""")
+private val HOME_STUDIO = Regex("""(?iu)\b(?:countdown|race in review|race review|press conference|pressekonference|weigh.in|vejning|documentary|dokumentar|talk show|magazine|behind the scenes|season review|best of|top 10|checkered flag|chequered flag|post.race show|post.match show)\b""")
+
+private fun outsideHomeSports(text: String): Boolean =
+    HOME_OTHER_SPORT.containsMatchIn(text) ||
+        (HOME_OTHER_FOOTBALL.containsMatchIn(text) && !HOME_EURO_QUALIFIER.containsMatchIn(text))
+
+internal fun isPreferredHomeSportProgramme(p: GuideProgramme, games: List<Game> = emptyList()): Boolean {
+    val title = p.title
+    val desc = p.desc.orEmpty()
+    if (p.fromName || SPORT_FILLER.containsMatchIn(title) || RECORDED.containsMatchIn(title) ||
+        RECORDED.containsMatchIn(desc) || HOME_STUDIO.containsMatchIn(title) || outsideHomeSports(title)) return false
+    // Generic "Champions League" / "Premier League" still needs its description checked for other sports/regions.
+    if (outsideHomeSports(desc)) return false
+    if (HOME_ALLOWED.containsMatchIn(title)) return true
+    if (SPORT_FILLER.containsMatchIn(desc) || HOME_STUDIO.containsMatchIn(desc) || outsideHomeSports(desc)) return false
+    if (HOME_ALLOWED.containsMatchIn(desc)) return true
+    // Terse fixture names can be identified by the existing local scores cache, at the same scheduled time.
+    // Require two real sides; for races the competition must be named directly in the EPG.
+    val text = "$title. $desc"
+    return games.any { g ->
+        g.timed && g.state != GameState.POST && isPreferredHomeLeague(g.league) &&
+            g.home.id != g.away.id && kotlin.math.abs(g.start - p.start) <= 90 * MINUTE &&
+            gameMatch(text, g.home, g.away) != null
+    }
+}
+
 private fun norm(s: String) = s.lowercase(Locale.ROOT).replace(Regex("""[^\p{L}\p{N}]+"""), " ").trim()
 private val QUALITY = Regex("""(?i)\b(?:4k|uhd|fhd|hd|sd)\b""")
 private fun channelTitle(s: String) = norm(nameGuideTitle(s).replace(QUALITY, ""))
@@ -126,7 +178,7 @@ internal fun isHomeLiveSportEvent(p: GuideProgramme, sportChannel: Boolean, play
     if (SPORT_FILLER.containsMatchIn(description) && !LIVE_MARK.containsMatchIn(p.title) && !FIXTURE.containsMatchIn(p.title)) return false
     val text = p.title + ". " + description
     if (playing.any { gameMatch(text, it.home, it.away) != null }) return true
-    val sportHint = sportChannel || SPORT_WORD.containsMatchIn(text)
+    val sportHint = sportChannel || SPORT_WORD.containsMatchIn(text) || isPreferredHomeSportProgramme(p)
     if (!sportHint) return false
     return LIVE_MARK.containsMatchIn(p.title) || FIXTURE.containsMatchIn(p.title) ||
         (!SPORT_FILLER.containsMatchIn(description) && (LIVE_MARK.containsMatchIn(description) || FIXTURE.containsMatchIn(description)))
