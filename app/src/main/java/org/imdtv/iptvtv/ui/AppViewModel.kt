@@ -83,13 +83,12 @@ fun startStack(hasProvider: Boolean, s: AppSettings, lastChannelExists: Boolean)
 enum class FormJob { ADD, EDIT, RESTORE, FOLLOW }
 
 /**
- * The add / edit playlist form: [load] while it imports ([busy]), then [countries] to show and [popular] channels to pick favourites from (adding),
+ * The add / edit playlist form: [load] while it imports ([busy]), then [countries] and categories to show (adding),
  * then [result]. These say what is being imported themselves: the form may have been left and opened for another playlist.
  */
 data class FormState(
     val busy: Boolean = false, val error: String? = null, val load: LoadState? = null, val result: org.imdtv.iptvtv.data.repo.SyncResult? = null,
     val countries: List<org.imdtv.iptvtv.data.db.CountryCount>? = null,
-    val popular: List<org.imdtv.iptvtv.data.catalogue.PopularCountry>? = null, val favourites: Int = 0,
     val job: FormJob = FormJob.ADD, val notice: String? = null, val name: String = "", val m3u: Boolean = false, val guide: Boolean = true, val providerId: Long? = null,
     /** The Dispatcharr key check failed ([error] says why): the form offers Save anyway. */
     val keyAnyway: Boolean = false,
@@ -477,12 +476,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (countries.isNotEmpty()) form.value = state.copy(countries = countries, setupCategories = draft, error = null)
     }
 
-    /** Save visibility and order for the new playlist, then import its guide and suggest favourites. */
+    /** Save visibility and order for the new playlist, then import its guide in the background. */
     fun saveSetupCategories(draft: List<org.imdtv.iptvtv.data.db.CategoryEntity>) {
         val state = form.value
         val id = state.providerId ?: return
         if (state.busy || state.result == null) return
-        startImport(state.copy(countries = null, setupCategories = null, error = null, busy = true, load = LoadState.popular(System.currentTimeMillis()))) { show ->
+        startImport(state.copy(countries = null, setupCategories = null, error = null, busy = true, load = LoadState(emptyList()))) { show ->
             try {
                 withContext(NonCancellable) {
                     org.imdtv.iptvtv.data.repo.CategoryRepository(c.db).saveSetup(id, draft)
@@ -495,14 +494,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 show { state.copy(countries = null, setupCategories = draft, error = loadError(e), busy = false, load = null) }
                 return@startImport
             }
-            val popular = try {
-                if (state.result.channels == 0) emptyList() else popularIn(id)
-            } catch (e: Exception) {
-                currentCoroutineContext().ensureActive()
-                android.util.Log.w("AppViewModel", "Finding popular channels failed", e)
-                emptyList()
-            }
-            show { it.copy(busy = false, load = null, popular = popular.ifEmpty { null }) }
+            show { it.copy(busy = false, load = null) }
         }
     }
 
@@ -550,26 +542,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 show { FormState(error = loadError(e), job = job) }
             }
         }
-
-    /** Well-known channels of a new playlist; a failure only means nothing to pick from. */
-    private suspend fun popularIn(providerId: Long) = try {
-        withContext(Dispatchers.Default) {
-            val table = org.imdtv.iptvtv.data.catalogue.parsePopular(getApplication<Application>().assets.open("popular_channels.txt").bufferedReader().use { it.readText() })
-            org.imdtv.iptvtv.data.catalogue.findPopular(c.db.channelDao().popularRows(providerId), table, org.imdtv.iptvtv.data.catalogue.tvCountry())
-        }
-    } catch (e: CancellationException) { throw e } catch (e: Exception) {
-        android.util.Log.w("AppViewModel", "Popular channels failed", e); emptyList()
-    }
-
-    /** The favourites picked for a new playlist, in the order shown (Favourites lists the newest first). */
-    fun pickFavourites(channels: List<Long>) {
-        val p = form.value.providerId ?: return
-        form.value = form.value.copy(popular = null, favourites = channels.size)
-        viewModelScope.launch {
-            val now = System.currentTimeMillis()
-            c.db.favouriteDao().addAll(channels.mapIndexed { i, id -> org.imdtv.iptvtv.data.db.FavouriteEntity(p, org.imdtv.iptvtv.data.model.Kind.LIVE, id, now - i) })
-        }
-    }
 
     /** Saves the edit and re-syncs with it; if the playlist no longer loads, the old details are put back. A new name alone needs no sync. */
     private fun saveEdit(old: ProviderEntity, new: ProviderEntity) {

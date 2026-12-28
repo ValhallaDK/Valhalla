@@ -18,7 +18,6 @@ import org.imdtv.iptvtv.data.epg.EpgShareSources
 import org.imdtv.iptvtv.data.epg.XmltvParser
 import org.imdtv.iptvtv.data.repo.CatalogueSync
 import org.imdtv.iptvtv.data.catalogue.tvLanguage
-import org.imdtv.iptvtv.data.catalogue.countriesOfLanguage
 import kotlinx.coroutines.flow.first
 import org.imdtv.iptvtv.data.repo.ProviderRepository
 import org.imdtv.iptvtv.data.logos.LogoRepository
@@ -132,8 +131,8 @@ class AppContainer(context: Context) {
     val epgImporter: EpgImporter by lazy { EpgImporter(db, iptvHttp, XmltvParser(), wanted = { epgMatcher.wanted(it) }) }
     val epgMatcher: EpgMatcher by lazy { EpgMatcher(db, settings = { settings.settings.first() }, ownUrls = { providerRepository.playlistGuideUrls(it) }) }
     val epgShare: EpgShareSources by lazy {
-        // The TV language's countries (user, 2026-11-11): English → UK, US, CA, AU, IE, NZ (~22 MB), not every shown country (~32 MB).
-        EpgShareSources(db, countries = { countriesOfLanguage(tvLanguage()) }) { url ->
+        // Only countries the user selected for live TV; the UI language is independent.
+        EpgShareSources(db) { url ->
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 org.imdtv.iptvtv.data.epg.retryNetwork(url) {
                     http.newCall(okhttp3.Request.Builder().url(url).build()).execute().use { r ->

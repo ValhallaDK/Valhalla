@@ -123,7 +123,7 @@ class EpgImporter(
                 val choose = wantedForRun ?: wanted?.invoke(source.providerId)
                 // Xtream feeds may interleave channels and programmes, or use IDs without channel elements.
                 // Read the complete directory first, so a massive feed never falls back to storing all channels.
-                val directory = if (xtream && choose != null) channelDirectory(source.id, file) { context.ensureActive() } else null
+                val directory = if (choose != null) channelDirectory(source.id, file) { context.ensureActive() } else null
                 importFile(source, shown, file, from, to, t, batchSize, archive, choose, directory) { context.ensureActive() }
             } finally {
                 file.delete()

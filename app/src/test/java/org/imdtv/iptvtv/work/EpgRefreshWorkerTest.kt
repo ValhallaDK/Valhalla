@@ -71,4 +71,13 @@ class EpgRefreshWorkerTest {
         assertEquals(ExistingWorkPolicy.REPLACE, EpgRefreshWorker.overduePolicy(listOf(WorkInfo.State.ENQUEUED)))
         assertEquals(ExistingWorkPolicy.REPLACE, EpgRefreshWorker.overduePolicy(emptyList()))
     }
+    @Test fun scopeFingerprintTracksSelectionRatherThanOrder() {
+        val sig = EpgRefreshWorker::scopeFingerprint
+        val a = sig(listOf(1L, 3L), setOf("DK", "US"), emptyList())
+        assertEquals(a, sig(listOf(3L, 1L), setOf("US", "DK"), emptyList()))
+        assertFalse(a == sig(listOf(1L), setOf("DK", "US"), emptyList()))
+        assertFalse(a == sig(listOf(1L, 3L), setOf("DK"), emptyList()))
+        assertFalse(a == sig(listOf(1L, 3L), setOf("DK", "US"), listOf("1:2:manual")))
+    }
+
 }

@@ -76,6 +76,8 @@ class EpgRefreshWorker(context: Context, params: WorkerParameters) : CoroutineWo
         // A restart skips what the stopped run already imported, so it carries on instead of starting over (#66). The run's
         // first start is kept on disk: Android may have killed the app too.
         val starts = applicationContext.getSharedPreferences("epg_runs", Context.MODE_PRIVATE)
+        val scopes = applicationContext.getSharedPreferences("epg_visible_scopes", Context.MODE_PRIVATE)
+        val scopeOnly = inputData.getBoolean(SCOPE_ONLY, false)
         val firstStart = if (runAttemptCount == 0) null else starts.getLong(id.toString(), 0L).takeIf { it > 0 }
         // Also a restart whose start isn't known (a finished run Android stopped in its last moment keeps its attempt count): without
         // one, every restart imported everything again and never got done in 10 minutes (email 19 Dec: attempt 118, a day of updating).
@@ -90,29 +92,53 @@ class EpgRefreshWorker(context: Context, params: WorkerParameters) : CoroutineWo
                 }
                 continue
             }
-            // epgshare01 files follow the active playlist's shown countries; other playlists keep theirs as they are.
-            if (GuideKind.OPEN_SOURCE in mode && p.id == active &&
-                (!overdueOnly || c.db.epgDao().sources(p.id).none { it.origin == org.imdtv.iptvtv.data.db.ORIGIN_EPGSHARE })) {
-                runCatching { c.epgShare.sync(p.id) }.onFailure { e ->
-                    if (e is CancellationException) throw e // a stopped run must not write "Job was cancelled" as a status
+            // The scope persists across app restarts. A recent guide for yesterday's selected countries
+            // must not prevent a refresh when the user enables another category.
+            val visibleIds = c.db.channelDao().shownIdsForGuide(p.id)
+            val manualLinks = c.db.epgDao().links(p.id).filter { it.manual }
+            val picked = manualLinks.flatMap { listOfNotNull(it.sourceId, it.fillSourceId) }.toHashSet()
+            val codes = if (GuideKind.OPEN_SOURCE in mode) c.epgShare.selectedCodes(p.id) else emptySet()
+            val scope = scopeFingerprint(visibleIds, codes, manualLinks.map { "${it.channelId}:${it.sourceId}:${it.xmltvId}:${it.fillSourceId}:${it.fillXmltvId}" })
+            val scopeKey = p.id.toString()
+            val changed = scopes.getString(scopeKey, null) != scope
+            if (scopeOnly && !changed) continue
+            if (visibleIds.isEmpty() && picked.isEmpty()) {
+                // Initial import or everything hidden: no full-provider download and no matching.
+                // Keep the old cache until another scope is requested.
+                if (changed) c.db.epgDao().deleteAutoLinks(p.id)
+                scopes.edit().putString(scopeKey, scope).apply()
+                continue
+            }
+            // Scope-aware retry: skip a completed source only if it was imported for this very scope.
+            val runKey = "${id}:${p.id}"
+            val sameRunScope = starts.getString(runKey, null) == scope
+            val scopeFirstStart = if (sameRunScope) firstStart else null
+            val scopeStart = if (sameRunScope) starts.getLong("$runKey:start", started) else started
+            starts.edit().putString(runKey, scope).putLong("$runKey:start", scopeStart).apply()
+            // On a changed scope, sync open-source files even if the guide was refreshed minutes ago.
+            var scopeSynced = true
+            if (GuideKind.OPEN_SOURCE in mode &&
+                (changed || p.id == active && (!overdueOnly || c.db.epgDao().sources(p.id).none { it.origin == org.imdtv.iptvtv.data.db.ORIGIN_EPGSHARE }))) {
+                runCatching { c.epgShare.sync(p.id, codes) }.onFailure { e ->
+                    if (e is CancellationException) throw e
+                    scopeSynced = false
                     Log.w(EpgImporter.TAG, "epgshare01 list failed", e)
-                    // Not a status: the known files are still imported below, and say themselves how that went.
                 }
             }
             val all = c.db.epgDao().sources(p.id)
+            // Do not download old country files outside the selected scope, even when the index is offline.
+            val eligible = all.filter { s -> s.origin != org.imdtv.iptvtv.data.db.ORIGIN_EPGSHARE ||
+                org.imdtv.iptvtv.data.epg.epgShareFileCountry(s.url)?.let { it in codes } == true }
             // A guide picked by hand stays fed even when its kind isn't in the order.
-            val picked = c.db.epgDao().links(p.id).filter { it.manual }.mapTo(HashSet()) { it.sourceId }
-            val sources = (selectSources(all, mode, c.providerRepository.playlistGuideUrls(p.id), settings.guidesOff) + all.filter { it.id in picked }).distinctBy { it.id }
-            // Open-source mode keeps epgshare01 files for the active playlist only: another one would lose all its links.
-            if (sources.isEmpty() && p.id != active) continue
-            val due = if (overdueOnly) sources.filter { overdue(it.lastFetched, started, settings.epgUpdateIntervalHours) } else sources
+            val sources = (selectSources(eligible, mode, c.providerRepository.playlistGuideUrls(p.id), settings.guidesOff) + all.filter { it.id in picked }).distinctBy { it.id }
+            val due = if (overdueOnly && !changed) sources.filter { overdue(it.lastFetched, started, settings.epgUpdateIntervalHours) } else sources
             val failedBefore = failed
             // Download the provider's Xtream XMLTV before supplemental/community guides, without changing matching priority.
             val automatic = inputData.getBoolean(AUTOMATIC, false)
             val todo = prioritizeDownloads(due.filterNot { s ->
-                importedThisRun(s.lastFetched, firstStart) ||
-                    sameDays && (s.lastFetched ?: 0) >= queued ||
-                    sameDays && automatic && recentlyImported(s.lastFetched, started)
+                importedThisRun(s.lastFetched, if (scopeFirstStart == null) null else scopeStart) ||
+                    !changed && (sameDays && (s.lastFetched ?: 0) >= queued ||
+                    sameDays && automatic && recentlyImported(s.lastFetched, started))
             })
             val wantedForRun = if (todo.isEmpty()) null else kotlinx.coroutines.withContext(org.imdtv.iptvtv.data.epg.GuideWork) {
                 c.epgMatcher.wanted(p.id)
@@ -145,16 +171,19 @@ class EpgRefreshWorker(context: Context, params: WorkerParameters) : CoroutineWo
                         c.db.epgDao().setStatus(s.id, epgErrorStatus(it))
                     }
             }
-            if ((overdueOnly || automatic) && failed - failedBefore == todo.size) continue // nothing new to match
+            if (!changed && (overdueOnly || automatic) && failed - failedBefore == todo.size) continue // nothing new to match
             val t = System.currentTimeMillis()
             stage(GuideStage.MATCHING, "", 0, 0, started)
             val m = c.epgMatcher.rematch(p.id, mode)
             Log.i(EpgImporter.TAG, "Provider ${p.id}: ${m.matched} matched (${m.borrowed} borrowed), ${m.unmatched} unmatched in ${System.currentTimeMillis() - t} ms")
+            if (scopeSynced && failed == failedBefore) scopes.edit().putString(scopeKey, scope).apply()
         }
         runCatching { c.recordRules.apply() }.onFailure { if (it is CancellationException) throw it; Log.w(EpgImporter.TAG, "recording rules failed", it) }
         val again = retryOverdue(failed, runAttemptCount)
         if (again) return Result.retry()
-        starts.edit().remove(id.toString()).apply()
+        starts.edit().also { edit ->
+            starts.all.keys.filter { it == id.toString() || it.startsWith("$id:") }.forEach { edit.remove(it) }
+        }.apply()
         return Result.success()
     }
 
@@ -197,6 +226,27 @@ class EpgRefreshWorker(context: Context, params: WorkerParameters) : CoroutineWo
 
         private const val OVERDUE = "overdue"
         private const val AUTOMATIC = "automatic"
+        private const val SCOPE_ONLY = "scope_only"
+
+        /** Stable, compact signature; no channel names, URLs or guide data in preferences. */
+        internal fun scopeFingerprint(ids: List<Long>, codes: Set<String>, manual: List<String>): String =
+            java.security.MessageDigest.getInstance("SHA-256").digest(
+                (ids.sorted().joinToString(",") + "|" + codes.sorted().joinToString(",") + "|" + manual.sorted().joinToString("\n")).toByteArray()
+            ).joinToString("") { "%02x".format(it) }
+
+        // Country/group toggles often come in bursts. Refresh once when selection settles;
+        // never interrupt an active guide download. Only changed scopes will download.
+        private val scopeHandler by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
+        private var pendingScope: Runnable? = null
+        fun visibilityChanged(context: Context) {
+            val app = context.applicationContext
+            scopeHandler.post {
+                pendingScope?.let { scopeHandler.removeCallbacks(it) }
+                val request = Runnable { pendingScope = null; runNow(app, scopeOnly = true) }
+                pendingScope = request
+                scopeHandler.postDelayed(request, 4000)
+            }
+        }
 
         internal fun recentlyImported(lastFetched: Long?, now: Long) =
             lastFetched != null && now - lastFetched in 0..TimeUnit.MINUTES.toMillis(5)
@@ -224,8 +274,8 @@ class EpgRefreshWorker(context: Context, params: WorkerParameters) : CoroutineWo
 
         // The IPTV endpoint itself decides whether it is reachable. Some TV boxes have a working local/provider
         // network but Android does not report usable internet. Foreground-triggered work must still attempt the feed.
-        internal fun immediateRequest(automatic: Boolean = false) = OneTimeWorkRequestBuilder<EpgRefreshWorker>()
-            .addTag(NOW).setInputData(workDataOf(AUTOMATIC to automatic))
+        internal fun immediateRequest(automatic: Boolean = false, scopeOnly: Boolean = false) = OneTimeWorkRequestBuilder<EpgRefreshWorker>()
+            .addTag(NOW).setInputData(workDataOf(AUTOMATIC to automatic, SCOPE_ONLY to scopeOnly))
             .apply { if (automatic) setInitialDelay(10, TimeUnit.SECONDS) }.build()
 
         /** UPDATE keeps the period's timing but applies a changed interval. */
@@ -268,7 +318,7 @@ class EpgRefreshWorker(context: Context, params: WorkerParameters) : CoroutineWo
          * leave a running or queued one alone; user changes queue one more run after it, so their change is included.
          * [backlogOnly]: only collapse a backlog (app start with "Update on start" off).
          */
-        fun runNow(context: Context, automatic: Boolean = false, backlogOnly: Boolean = false) {
+        fun runNow(context: Context, automatic: Boolean = false, backlogOnly: Boolean = false, scopeOnly: Boolean = false) {
             val wm = WorkManager.getInstance(context)
             val infos = wm.getWorkInfosForUniqueWork(NOW)
             infos.addListener({
@@ -279,7 +329,7 @@ class EpgRefreshWorker(context: Context, params: WorkerParameters) : CoroutineWo
                 // Replace a legacy queued request that still waits on Android's network classification; leave active work alone.
                 val legacyQueued = all.any { it.state == WorkInfo.State.ENQUEUED && it.constraints.requiredNetworkType != NetworkType.NOT_REQUIRED } && WorkInfo.State.RUNNING !in states
                 (if (legacyQueued || !automatic && retrying && WorkInfo.State.RUNNING !in states) ExistingWorkPolicy.REPLACE else policy(states, automatic, backlogOnly))?.let {
-                    wm.enqueueUniqueWork(NOW, it, immediateRequest(automatic))
+                    wm.enqueueUniqueWork(NOW, it, immediateRequest(automatic, scopeOnly))
                 }
             }, Runnable::run)
         }

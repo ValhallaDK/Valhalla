@@ -40,9 +40,7 @@ class LoadStateTest {
         assertFalse(saving.copy(load = saving.load!!.after(SyncStage.Loaded(Kind.LIVE, null), 2)).canWatchDuringImport)
     }
 
-    @Test fun wellKnownChannelsAreAStepOfTheirOwn() = assertEquals(listOf(LoadRow.POPULAR), LoadState.popular(1).steps.map { it.row })
-
-    @Test fun theImportHasNoFavouritesStep() = assertTrue(LoadState.of().steps.none { it.row == LoadRow.POPULAR })
+    @Test fun theImportHasOnlyCatalogueSteps() = assertEquals(listOf(LoadRow.CONNECT, LoadRow.CHANNELS, LoadRow.MOVIES, LoadRow.SERIES), LoadState.of().steps.map { it.row })
 
     /** Live off: what the provider answers first is still the connection. */
     @Test fun withLiveOff() {

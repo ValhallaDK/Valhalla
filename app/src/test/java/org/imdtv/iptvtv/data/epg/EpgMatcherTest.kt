@@ -366,4 +366,35 @@ class EpgMatcherTest {
         assertEquals(EpgLinkEntity(d, s, "dr2.dk", manual = true), link(d))
     }
 
+    @Test fun hiddenChannelsAreNotMatchedButCanBeReactivated() = runTest {
+        val a = source(0)
+        xmltv(a, "dr1.dk", "DR1"); xmltv(a, "other.uk", "Other")
+        val dr = channel("1", "DR1", "dr1.dk")
+        val other = channel("2", "Other", "other.uk")
+        val matcher = EpgMatcher(db)
+        assertEquals(2, matcher.rematch(p).matched)
+        db.channelDao().setHidden(other, true)
+        assertEquals(1, matcher.rematch(p).matched)
+        assertNull(link(other))
+        assertEquals("dr1.dk", link(dr)!!.xmltvId)
+        db.channelDao().setHidden(dr, true)
+        assertEquals(emptySet<String>(), matcher.wanted(p)(listOf("dr1.dk" to "DR1", "other.uk" to "Other")))
+        assertEquals(0, matcher.rematch(p).matched)
+        db.channelDao().setHidden(other, false)
+        assertEquals(1, matcher.rematch(p).matched)
+        assertEquals("other.uk", link(other)!!.xmltvId)
+    }
+
+    @Test fun manuallyLinkedHiddenChannelKeepsItsGuideChoice() = runTest {
+        val a = source(0)
+        xmltv(a, "custom.dk", "Custom")
+        val ch = channel("1", "Manual")
+        db.epgDao().upsertLinks(listOf(EpgLinkEntity(ch, a, "custom.dk", manual = true)))
+        db.channelDao().setHidden(ch, true)
+        val matcher = EpgMatcher(db)
+        assertEquals(setOf("custom.dk"), matcher.wanted(p)(listOf("custom.dk" to "Custom", "other.dk" to "Other")))
+        assertEquals(0, matcher.rematch(p).matched)
+        assertEquals(true, link(ch)!!.manual)
+    }
+
 }

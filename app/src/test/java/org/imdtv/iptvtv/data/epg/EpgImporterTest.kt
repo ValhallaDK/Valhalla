@@ -88,9 +88,9 @@ class EpgImporterTest {
     }
 
     @Test
-    fun interleavedGuideKeepsEveryChannel() = runTest { // 1.3: EPGenius-style guides lost all but the first channel
+    fun interleavedGuideKeepsOnlySelectedChannels() = runTest { // 1.3: EPGenius-style guides lost all but the first channel
         val xml = "<tv>" + listOf("a", "b", "c").joinToString("") { "<channel id=\"$it\"><display-name>$it</display-name></channel>" + prog(it, 0) } + "</tv>"
-        assertEquals(setOf("a", "b", "c"), importWanted(xml, setOf("a")))
+        assertEquals(setOf("b"), importWanted(xml, setOf("b")))
     }
 
     @Test

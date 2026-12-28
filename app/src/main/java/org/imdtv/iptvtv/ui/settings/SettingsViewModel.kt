@@ -243,16 +243,17 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun setHidden(cat: CategoryEntity, hidden: Boolean) { viewModelScope.launch { c.db.categoryDao().setHidden(cat.id, hidden) } }
+    fun setHidden(cat: CategoryEntity, hidden: Boolean) { viewModelScope.launch { c.db.categoryDao().setHidden(cat.id, hidden); if (cat.kind == Kind.LIVE) EpgRefreshWorker.visibilityChanged(getApplication()) } }
     fun channelsIn(categoryId: Long) = c.db.channelDao().observeAllByCategory(categoryId)
     fun mergeCounts(categoryId: Long) = c.db.channelDao().observeMergeCounts(categoryId).map { l -> l.associate { it.id to it.n } }
     suspend fun mergedMembers(head: org.imdtv.iptvtv.data.db.ChannelEntity) = org.imdtv.iptvtv.data.repo.ChannelMerge.members(c.db.channelDao(), head)
     suspend fun setMerged(member: org.imdtv.iptvtv.data.db.ChannelEntity, head: org.imdtv.iptvtv.data.db.ChannelEntity, on: Boolean) =
         if (on) org.imdtv.iptvtv.data.repo.ChannelMerge.merge(c.db, member, head) else org.imdtv.iptvtv.data.repo.ChannelMerge.unmergeOne(c.db, member)
-    fun setChannelsHidden(ids: List<Long>, hidden: Boolean) { viewModelScope.launch { c.db.channelDao().setHiddenForIds(ids, hidden) } }
+    fun setChannelsHidden(ids: List<Long>, hidden: Boolean) { viewModelScope.launch { c.db.channelDao().setHiddenForIds(ids, hidden); EpgRefreshWorker.visibilityChanged(getApplication()) } }
     fun setAllHidden(hidden: Boolean) = launchFor { p ->
         val k = categoryKind.value
         (categoryRows.value.filter { it.category.kind == k }.map { it.category.providerId } + p).distinct().forEach { c.db.categoryDao().setHiddenForKind(it, k, hidden) }
+        if (k == Kind.LIVE) EpgRefreshWorker.visibilityChanged(getApplication())
     }
     // One move at a time: quick presses each read the order the last one wrote.
     private val moveLock = kotlinx.coroutines.sync.Mutex()
@@ -296,12 +297,14 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
     fun setMatchTvLanguage(on: Boolean) = launchFor { p ->
         c.settings.update { it.copy(matchTvLanguage = on) }
         categoryRepo.matchLanguage(p, if (on) tvLanguage else null)
+        EpgRefreshWorker.visibilityChanged(getApplication())
     }
 
     fun setCountriesShown(countries: List<String?>, shown: Boolean) = launchFor { p ->
         val dao = c.db.categoryDao()
         countries.filterNotNull().takeIf { it.isNotEmpty() }?.let { dao.setHiddenForCountries(p, it, !shown) }
         if (null in countries) dao.setHiddenForNoCountry(p, !shown)
+        EpgRefreshWorker.visibilityChanged(getApplication())
     }
 
     val nameStrip: StateFlow<String> = perProvider("") { p -> c.db.providerDao().observe(p).map { it?.nameStrip.orEmpty() } }

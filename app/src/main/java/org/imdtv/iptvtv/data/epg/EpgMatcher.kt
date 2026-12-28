@@ -66,6 +66,11 @@ class EpgMatcher(
      */
     private suspend fun rematchWith(providerId: Long, mode: List<GuideKind>, borrow: Boolean, off: Set<String>): MatchResult = withContext(GuideWork) {
         val epg = db.epgDao()
+        val channels = db.channelDao().shownForGuide(providerId)
+        if (channels.isEmpty()) {
+            epg.deleteAutoLinks(providerId)
+            return@withContext MatchResult(0, 0)
+        }
         val clock = System.currentTimeMillis(); val phases = StringBuilder()
         fun phase(name: String) { phases.append(" $name=${System.currentTimeMillis() - clock}") }
         val normaliser = NameNormaliser(db.ruleDao().nameRules(providerId))
@@ -100,7 +105,6 @@ class EpgMatcher(
         phase("index")
         val manualLinks = epg.links(providerId).filter { it.manual }
         val manual = manualLinks.mapTo(HashSet()) { it.channelId }
-        val channels = db.channelDao().byProvider(providerId)
         // One low-priority thread (GuideWork), not every core: on every core it starved a playing stream.
         val links = ArrayList<EpgLinkEntity>(channels.size)
         // A playlist often repeats the same name/id in different categories. The result is independent of the database id.
@@ -149,7 +153,7 @@ class EpgMatcher(
             val current = epg.links(providerId).associateBy { it.channelId }
             val manualNow = current.values.filter { it.manual }.mapTo(HashSet()) { it.channelId }
             // A playlist sync during the match can replace channels: skip links to ids gone since (FK crash, 1.3.0).
-            val exists = db.channelDao().remoteIds(providerId).mapTo(HashSet()) { it.id }
+            val exists = db.channelDao().shownIdsForGuide(providerId).toHashSet()
             val desired = links.filter { it.channelId !in manualNow && it.channelId in exists }.associateBy { it.channelId }
             // Avoid rewriting thousands of identical rows and invalidating the guide on every refresh.
             current.values.filter { !it.manual && it.channelId !in desired }.map { it.channelId }
@@ -159,7 +163,7 @@ class EpgMatcher(
         }
         phase("write")
         android.util.Log.i(EpgImporter.TAG, "rematch $providerId phases (ms, cumulative):$phases")
-        val matched = links.size + manual.size
+        val matched = links.size + channels.count { it.id in manual }
         MatchResult(matched = matched, unmatched = channels.size - matched, borrowed = borrowed.size)
     }
 
@@ -183,10 +187,11 @@ class EpgMatcher(
     suspend fun wanted(providerId: Long): (List<Pair<String, String>>) -> Set<String> {
         val normaliser = NameNormaliser(db.ruleDao().nameRules(providerId))
         val shown = db.channelDao().shownForGuide(providerId)
-        if (shown.isEmpty()) return { rows -> rows.mapTo(HashSet()) { it.first } } // channels not loaded yet: keep everything
+        val manualIds = db.epgDao().links(providerId).filter { it.manual }.mapTo(HashSet()) { it.xmltvId }
+        if (shown.isEmpty()) return { rows -> rows.mapNotNullTo(HashSet()) { it.first.takeIf(manualIds::contains) } }
         // Also the names their guides have for them, as [rematch] looks pictures up by those too.
         val keys = (shown.map { it.name } + db.epgDao().linkedGuideNames(providerId)).distinct().map { NameKeys(it, normaliser) }
-        val direct = shown.mapNotNullTo(HashSet()) { it.tvgId?.takeIf(String::isNotBlank) } + db.epgDao().links(providerId).filter { it.manual }.map { it.xmltvId }
+        val direct = shown.mapNotNullTo(HashSet()) { it.tvgId?.takeIf(String::isNotBlank) } + manualIds
         return { rows ->
             val index = indexOf(0, rows, normaliser)
             rows.mapTo(HashSet()) { it.first }.filterTo(HashSet()) { it in direct }.also { out ->

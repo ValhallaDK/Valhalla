@@ -1033,7 +1033,7 @@ class LiveViewModel(app: Application) : AndroidViewModel(app) {
 
     fun stopRecording(id: Long) = c.recordings.stop(id)
 
-    fun hide(ch: ChannelEntity) { viewModelScope.launch { c.db.channelDao().setHidden(ch.id, true) } }
+    fun hide(ch: ChannelEntity) { viewModelScope.launch { c.db.channelDao().setHidden(ch.id, true); org.imdtv.iptvtv.work.EpgRefreshWorker.visibilityChanged(getApplication()) } }
 
     /** Long OK › Merge channel, then OK on [into]: [src] becomes one of [into]'s sources. */
     fun merge(src: ChannelEntity, into: ChannelEntity) { viewModelScope.launch { org.imdtv.iptvtv.data.repo.ChannelMerge.merge(c.db, src, into) } }
@@ -1045,7 +1045,7 @@ class LiveViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Empty = the provider's name again. */
     fun renameCategory(cat: CategoryEntity, name: String) { viewModelScope.launch { c.db.categoryDao().setCustomName(cat.id, name.trim().ifEmpty { null }) } }
-    fun hideCategory(cat: CategoryEntity) { viewModelScope.launch { c.db.categoryDao().setHidden(cat.id, true) } }
+    fun hideCategory(cat: CategoryEntity) { viewModelScope.launch { c.db.categoryDao().setHidden(cat.id, true); org.imdtv.iptvtv.work.EpgRefreshWorker.visibilityChanged(getApplication()) } }
 
     /** Moves [delta] places among the categories the rail shows, so a step never vanishes behind a hidden one. */
     private val moveLock = kotlinx.coroutines.sync.Mutex()

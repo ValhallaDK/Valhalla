@@ -98,11 +98,11 @@ class EpgShareTest {
         assertEquals(listOf("epg_ripper_UK1.xml.gz", "epg_ripper_UK2.xml.gz", "epg_ripper_US1.xml.gz"), shareUrls(p))
     }
 
-    @Test fun visibleMovieCategoryCountsToo() = runTest {
+    @Test fun visibleMovieCategoryDoesNotFetchGuide() = runTest {
         val p = db.insertTestProvider()
         category(p, "de-movies", "DE", hidden = false, kind = Kind.MOVIE)
-        EpgShareSources(db) { fixture }.sync(p)
-        assertEquals(listOf("epg_ripper_DE1.xml.gz"), shareUrls(p))
+        assertEquals(0, EpgShareSources(db) { error("No live countries selected") }.sync(p))
+        assertTrue(shareUrls(p).isEmpty())
     }
 
     @Test fun fetchFailureChangesNothing() = runTest {
@@ -110,6 +110,7 @@ class EpgShareTest {
         category(p, "uk", "GB", hidden = false)
         EpgShareSources(db) { fixture }.sync(p)
         setHidden(p, "uk", true)
+        category(p, "de", "DE", hidden = false)
         val failed = runCatching { EpgShareSources(db) { throw IOException("offline") }.sync(p) }.exceptionOrNull()
         assertTrue(failed is IOException)
         assertEquals(listOf("epg_ripper_UK1.xml.gz", "epg_ripper_UK2.xml.gz"), shareUrls(p))

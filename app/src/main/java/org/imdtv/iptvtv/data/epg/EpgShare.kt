@@ -6,10 +6,14 @@ import org.imdtv.iptvtv.data.db.EpgSourceEntity
 import org.imdtv.iptvtv.data.db.ORIGIN_EPGSHARE
 import org.imdtv.iptvtv.data.db.ORIGIN_PLAYLIST
 import org.imdtv.iptvtv.data.settings.GuideKind
+import org.imdtv.iptvtv.data.model.Kind
 
 const val EPGSHARE_BASE = "https://epgshare01.online/epgshare01/"
 
 private val RIPPER = Regex("""^epg_ripper_([A-Z]{2})(\d*)\.xml\.gz$""")
+/** Country of a single-country EPGShare filename, never an all-countries feed. */
+internal fun epgShareFileCountry(url: String): String? = RIPPER.matchEntire(url.substringAfterLast('/'))?.groupValues?.get(1)
+
 private val HREF = Regex("""href="([^"]+)"""")
 
 /** Country code → its `epg_ripper_<CC><n>.xml.gz` files, by number. Never the all-countries or regional files. */
@@ -47,17 +51,26 @@ class EpgShareSources(
     private val fetch: suspend (String) -> String,
 ) {
 
-    /** Returns the number of epgshare01 sources kept. A failed fetch (or a page listing no files) throws and changes nothing. */
-    suspend fun sync(providerId: Long): Int {
-        val index = parseEpgShareIndex(fetch(EPGSHARE_BASE))
-        // Answered with some other page (a block or error page sent as 200): that must not remove every open-source guide and its offset.
-        if (index.isEmpty()) throw java.io.IOException("epgshare01: no guide files listed")
-        val wantedCountries = countries?.invoke() ?: db.categoryDao().allKinds(providerId).filter { !it.hidden }.map { it.country }
-        val codes = wantedCountries.mapNotNull { epgShareCode(it) }.toSortedSet()
+    /** Selected live countries, including channels explicitly put into favourites or custom groups. */
+    suspend fun selectedCodes(providerId: Long): Set<String> {
+        val wantedCountries = countries?.invoke() ?: (
+            db.categoryDao().all(providerId, Kind.LIVE).filter { !it.hidden }.mapNotNull { it.country } +
+                db.channelDao().shownCountriesForGuide(providerId)).toSet()
+        return wantedCountries.mapNotNull { epgShareCode(it) }.toSortedSet()
+    }
+
+    /** Returns the number of selected epgshare01 files. A failed fetch throws and changes nothing. */
+    suspend fun sync(providerId: Long, selected: Set<String>? = null): Int {
+        val codes = selected ?: selectedCodes(providerId)
+        // Nothing selected: do not even contact the index.
+        val index = if (codes.isEmpty()) emptyMap() else parseEpgShareIndex(fetch(EPGSHARE_BASE))
+        // A bad page must not remove configured sources or offsets.
+        if (codes.isNotEmpty() && index.isEmpty()) throw java.io.IOException("epgshare01: no guide files listed")
         val wanted = codes.flatMap { index[it].orEmpty() }.map { EPGSHARE_BASE + it }
         db.withTransaction {
             val existing = db.epgDao().sources(providerId).filter { it.origin == ORIGIN_EPGSHARE }
-            existing.filter { it.url !in wanted }.forEach { s ->
+            val manualSources = db.epgDao().links(providerId).filter { it.manual }.flatMap { listOfNotNull(it.sourceId, it.fillSourceId) }.toSet()
+            existing.filter { it.url !in wanted && it.id !in manualSources }.forEach { s ->
                 db.programmeDao().deleteForSource(s.id)
                 db.epgDao().deleteLinksForSource(s.id)
                 db.epgDao().deleteSource(s.id)

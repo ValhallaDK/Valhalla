@@ -145,10 +145,24 @@ data class PopularRow(val id: Long, val name: String, val country: String?)
 abstract class ChannelDao {
     @Query("SELECT COUNT(*) FROM channel WHERE providerId = :providerId") abstract suspend fun count(providerId: Long): Int
 
-    /** Channels shown (not hidden, nor in a hidden category): the guide import stores programmes for these only. */
+    /** Visible channels, including explicitly selected favourites and custom groups in hidden categories. */
     @Query("""SELECT ch.* FROM channel ch LEFT JOIN category c ON c.id = ch.categoryId
-              WHERE ch.providerId = :providerId AND ch.hidden = 0 AND (c.id IS NULL OR c.hidden = 0)""")
+              WHERE ch.providerId = :providerId AND ch.hidden = 0 AND
+                (coalesce(c.hidden, 0) = 0 OR ch.id IN (SELECT itemId FROM favourite WHERE providerId = :providerId AND kind = 'LIVE')
+                 OR ch.id IN (SELECT channelId FROM custom_group_channel))""")
     abstract suspend fun shownForGuide(providerId: Long): List<ChannelEntity>
+
+    @Query("""SELECT ch.id FROM channel ch LEFT JOIN category c ON c.id = ch.categoryId
+              WHERE ch.providerId = :providerId AND ch.hidden = 0 AND
+                (coalesce(c.hidden, 0) = 0 OR ch.id IN (SELECT itemId FROM favourite WHERE providerId = :providerId AND kind = 'LIVE')
+                 OR ch.id IN (SELECT channelId FROM custom_group_channel)) ORDER BY ch.id""")
+    abstract suspend fun shownIdsForGuide(providerId: Long): List<Long>
+
+    @Query("""SELECT DISTINCT c.country FROM channel ch LEFT JOIN category c ON c.id = ch.categoryId
+              WHERE ch.providerId = :providerId AND ch.hidden = 0 AND
+                (coalesce(c.hidden, 0) = 0 OR ch.id IN (SELECT itemId FROM favourite WHERE providerId = :providerId AND kind = 'LIVE')
+                 OR ch.id IN (SELECT channelId FROM custom_group_channel)) AND c.country IS NOT NULL""")
+    abstract suspend fun shownCountriesForGuide(providerId: Long): List<String>
 
     /** Radar: an indexed, bounded pool. Only visible, unlocked channels with real links; favorites and Denmark first. */
     @Query("""
