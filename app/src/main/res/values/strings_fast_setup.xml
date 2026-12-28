@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pl_watch_now">Watch TV now</string>
+    <string name="pl_watch_now_expl">Movies, series and the guide continue loading in the background. You can personalise categories and themes later.</string>
+</resources>

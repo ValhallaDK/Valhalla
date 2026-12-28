@@ -149,7 +149,7 @@ private fun ProviderForm(vm: AppViewModel, settingsVm: org.imdtv.iptvtv.ui.setti
     when {
         state.busy -> {
             toSave = true // cancelled or failed: what was typed is still here
-            LoadingScreen(state, onLeave = vm::leaveImport)
+            LoadingScreen(state, onLeave = vm::leaveImport, onWatchNow = if (firstRun) vm::watchDuringImport else null)
             return
         }
         state.countries != null -> { CountriesScreen(state, vm::chooseCountries); return }

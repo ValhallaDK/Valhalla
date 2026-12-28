@@ -26,6 +26,20 @@ class LoadStateTest {
         assertTrue(s.steps.none { it.row == LoadRow.SERIES }) // switched off for this playlist
     }
 
+    @Test fun watchNowRequiresAStoredNonEmptyLiveCatalogue() {
+        val starting = FormState(busy = true, providerId = 12L, load = LoadState.of())
+        assertFalse(starting.canWatchDuringImport)
+        val saving = starting.copy(load = starting.load!!.after(SyncStage.Loading(Kind.LIVE, 1, 2), 1))
+        assertFalse(saving.canWatchDuringImport)
+        val ready = saving.copy(load = saving.load!!.after(SyncStage.Loaded(Kind.LIVE, 2), 2))
+        assertTrue(ready.canWatchDuringImport)
+        assertFalse(ready.copy(providerId = null).canWatchDuringImport)
+        assertFalse(ready.copy(job = FormJob.EDIT).canWatchDuringImport)
+        assertFalse(ready.copy(busy = false).canWatchDuringImport)
+        assertFalse(saving.copy(load = saving.load!!.after(SyncStage.Loaded(Kind.LIVE, 0), 2)).canWatchDuringImport)
+        assertFalse(saving.copy(load = saving.load!!.after(SyncStage.Loaded(Kind.LIVE, null), 2)).canWatchDuringImport)
+    }
+
     @Test fun wellKnownChannelsAreAStepOfTheirOwn() = assertEquals(listOf(LoadRow.POPULAR), LoadState.popular(1).steps.map { it.row })
 
     @Test fun theImportHasNoFavouritesStep() = assertTrue(LoadState.of().steps.none { it.row == LoadRow.POPULAR })

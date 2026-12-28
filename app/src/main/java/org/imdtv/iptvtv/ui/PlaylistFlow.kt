@@ -77,6 +77,7 @@ data class LoadStep(val row: LoadRow, val startedAt: Long? = null, val finished:
 
 /** The loading screen's lines, as the importer reports them. */
 data class LoadState(val steps: List<LoadStep>) {
+    val liveReady: Boolean get() = steps.any { it.row == LoadRow.CHANNELS && it.finished && (it.count ?: 0) > 0 }
     private fun start(row: LoadRow, now: Long, done: Int? = null, total: Int? = null) = LoadState(steps.map {
         when {
             it.row == row -> it.copy(startedAt = it.startedAt ?: now, done = done, total = total)
@@ -162,7 +163,7 @@ fun WelcomeScreen(phoneForm: @Composable (Modifier) -> Unit, onRemote: () -> Uni
 
 /** A playlist being added or imported again. Back is as the button. */
 @Composable
-fun LoadingScreen(state: FormState, onLeave: () -> Unit) {
+fun LoadingScreen(state: FormState, onLeave: () -> Unit, onWatchNow: (() -> Unit)? = null) {
     val load = state.load ?: return
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { withFrameNanos { }; runCatching { first.requestFocus() } }
@@ -205,7 +206,16 @@ fun LoadingScreen(state: FormState, onLeave: () -> Unit) {
             }
             if (state.guide && !finding) LoadLine(stringResource(R.string.pl_guide), stringResource(R.string.pl_background), running = false, done = false)
         }
-        PillButton(stringResource(when { finding -> R.string.set_b_skip; state.job == FormJob.EDIT -> R.string.pl_continue_background; else -> R.string.set_b_cancel }), Modifier.focusRequester(first), leave)
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            PillButton(stringResource(when { finding -> R.string.set_b_skip; state.job == FormJob.EDIT -> R.string.pl_continue_background; else -> R.string.set_b_cancel }), Modifier.focusRequester(first), leave)
+            if (state.canWatchDuringImport && onWatchNow != null) {
+                PillButton(stringResource(R.string.pl_watch_now), onClick = onWatchNow)
+            }
+        }
+        if (state.canWatchDuringImport && onWatchNow != null) {
+            Text(stringResource(R.string.pl_watch_now_expl), color = LocalTheme.current.colors.muted, fontSize = 14.sp,
+                modifier = Modifier.padding(top = 8.dp))
+        }
     }
 }
 

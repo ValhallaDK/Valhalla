@@ -93,7 +93,9 @@ data class FormState(
     val job: FormJob = FormJob.ADD, val notice: String? = null, val name: String = "", val m3u: Boolean = false, val guide: Boolean = true, val providerId: Long? = null,
     /** The Dispatcharr key check failed ([error] says why): the form offers Save anyway. */
     val keyAnyway: Boolean = false,
-)
+) {
+    val canWatchDuringImport: Boolean get() = busy && job == FormJob.ADD && result == null && providerId != null && load?.liveReady == true
+}
 
 /** Navigation stack, provider setup form and the shared player. */
 class AppViewModel(app: Application) : AndroidViewModel(app) {
@@ -372,6 +374,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             var id: Long? = null
             try {
                 id = withContext(NonCancellable) { c.providerRepository.add(entity) } // cancelled inside, it would be added with no id to undo
+                show { it.copy(providerId = id) }
                 var missing: String? = null
                 val r = try { c.providerRepository.syncNow(id, onStage = { s -> show { it.copy(load = it.load?.after(s, System.currentTimeMillis())) } }) }
                 catch (e: Exception) {
@@ -383,9 +386,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     missing = str(R.string.set_b_partly_loaded, e.uiText(getApplication()) ?: e::class.simpleName ?: "")
                     org.imdtv.iptvtv.data.repo.SyncResult(0, channels, 0, 0, 0)
                 }
+                fun continued(): Boolean {
+                    if (!continuedImports.remove(id ?: return false)) return false
+                    // The initial live catalogue was committed before the user chose to leave setup.
+                    // Do not reopen setup, change the active playlist, or cancel the background import.
+                    if (missing != null) android.widget.Toast.makeText(getApplication<Application>(), missing, android.widget.Toast.LENGTH_LONG).show()
+                    return true
+                }
+                if (continued()) return@startImport
                 val countries = c.db.categoryDao().countryCounts(id)
                 currentCoroutineContext().ensureActive() // cancelled at the very end: removed, not half kept
+                if (continued()) return@startImport
                 c.providerRepository.setActive(id)
+                if (continued()) return@startImport
                 hasProvider = true
                 EpgRefreshWorker.runNow(getApplication())
                 // Loaded through a certificate Android refused (LenientTls): said once, here, so the user knows what they accepted.
@@ -395,7 +408,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (countries.size < 2) chooseCountries(null)
             } catch (e: Exception) {
                 // Cancelled or failed: don't leave a half-added provider behind; the user will retry with corrected details.
-                withContext(NonCancellable) { id?.let { c.providerRepository.remove(it) } }
+                withContext(NonCancellable) { id?.let { continuedImports.remove(it); c.providerRepository.remove(it) } }
                 currentCoroutineContext().ensureActive() // cancelled: nothing to say (a timeout inside the import is an error, though)
                 android.util.Log.w("AppViewModel", "Add ${type.name} playlist failed", e) // for Send logs on the form
                 show { FormState(error = loadError(e)) }
@@ -407,6 +420,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun clearError() { if (form.value.error != null) form.value = FormState() }
 
     private var importJob: Job? = null
+    // Only touched by this ViewModel's main-thread import/continue handlers.
+    private val continuedImports = mutableSetOf<Long>()
     /** Which import the form shows: one cancelled may still report for a moment. */
     @Volatile private var importRun = 0
 
@@ -414,6 +429,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val run = ++importRun
         form.value = start
         importJob = viewModelScope.launch { work { change -> form.update { if (run == importRun) change(it) else it } } }
+    }
+
+    /** First setup: the active provider's live channels were saved. Leave film/series import running. */
+    fun watchDuringImport() {
+        val state = form.value
+        val id = state.providerId ?: return
+        if (!state.canWatchDuringImport || !continuedImports.add(id)) return
+        // ProviderRepository.add makes the very first playlist active. Start the guide using the stored
+        // channels and keep the importJob alive; done() only invalidates its setup progress callbacks.
+        hasProvider = true
+        EpgRefreshWorker.runNow(getApplication(), automatic = true)
+        done()
     }
 
     /** The loading screen's Cancel / Back: an add is undone; an edit goes on in the background. */
