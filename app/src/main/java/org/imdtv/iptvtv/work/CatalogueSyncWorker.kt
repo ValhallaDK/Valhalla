@@ -21,7 +21,7 @@ class CatalogueSyncWorker(context: Context, params: WorkerParameters) : Coroutin
     override suspend fun doWork(): Result = running.withLock {
         // #196: as a foreground job Android doesn't stop it at 10 minutes (a big catalogue on a slow box restarted forever).
         // Refused when started from the background on Android 12+: then it runs as before.
-        runCatching { setForeground(getForegroundInfo()) }.onFailure { Log.i(TAG, "sync not in the foreground: $it") }
+        runCatching { setForeground(getForegroundInfo()) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; Log.i(TAG, "sync not in the foreground: $it") }
         work()
     }
 
@@ -45,8 +45,11 @@ class CatalogueSyncWorker(context: Context, params: WorkerParameters) : Coroutin
             val maxAge = if (p.type.mediaServer && s.serverUpdateOnStart && inputData.getBoolean(LAUNCH, false)) kotlin.time.Duration.ZERO
                 else (if (p.type.mediaServer) s.serverUpdateHours else s.playlistUpdateHours).hours - 30.minutes
             runCatching { c.providerRepository.syncIfStale(p.id, maxAge) }
-                .onSuccess { if (it != null) { c.epgMatcher.rematch(p.id); synced = true } }
-                .onFailure { failed = true; Log.w(TAG, "Catalogue sync failed for provider ${p.id}", it) }
+                .onSuccess { if (it != null) {
+                    org.imdtv.iptvtv.data.repo.HeavyDataWork.withLock { c.epgMatcher.rematch(p.id) }
+                    synced = true
+                } }
+                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; failed = true; Log.w(TAG, "Catalogue sync failed for provider ${p.id}", it) }
         }
         if (synced && c.settings.settings.first().epgUpdateOnPlaylistChange) EpgRefreshWorker.runNow(applicationContext, automatic = true)
         return if (failed) Result.retry() else Result.success()
@@ -64,6 +67,7 @@ class CatalogueSyncWorker(context: Context, params: WorkerParameters) : Coroutin
             WorkManager.getInstance(context).enqueueUniquePeriodicWork(
                 "catalogue-sync-periodic", androidx.work.ExistingPeriodicWorkPolicy.UPDATE,
                 androidx.work.PeriodicWorkRequestBuilder<CatalogueSyncWorker>(hours.toLong(), java.util.concurrent.TimeUnit.HOURS)
+                    .setInitialDelay(hours.toLong(), java.util.concurrent.TimeUnit.HOURS)
                     .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build(),
             )
         }
@@ -72,6 +76,7 @@ class CatalogueSyncWorker(context: Context, params: WorkerParameters) : Coroutin
             WorkManager.getInstance(context).enqueueUniqueWork(
                 "catalogue-sync", ExistingWorkPolicy.KEEP,
                 OneTimeWorkRequestBuilder<CatalogueSyncWorker>().setInputData(androidx.work.workDataOf(LAUNCH to true))
+                    .setInitialDelay(20, java.util.concurrent.TimeUnit.SECONDS)
                     .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
                     .build(),
             )

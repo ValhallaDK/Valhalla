@@ -94,6 +94,25 @@ class EpgImporterTest {
     }
 
     @Test
+    fun xtreamInterleavedGuideStoresOnlyWantedIncludingUndeclaredId() = runTest {
+        val xml = "<tv>" + listOf("a", "b", "c").joinToString("") {
+            "<channel id=\"$it\"><display-name>$it</display-name></channel>" + prog(it, 0)
+        } + prog("unlisted", 0) + "</tv>"
+        server.enqueue(MockResponse().setBody(xml))
+        val src = source("/xmltv.php")
+        val bytes = mutableListOf<Long>()
+        val importer = EpgImporter(db, OkHttpClient(), XmltvParser(), now = { now }, wanted = { { rows ->
+            assertEquals(setOf("a", "b", "c", "unlisted"), rows.map { it.first }.toSet())
+            setOf("b", "unlisted")
+        } })
+        assertEquals(2, importer.import(src, 7, 1, onDownloading = { bytes += it }))
+        assertEquals(2, db.programmeDao().count())
+        assertEquals(listOf("b0"), db.programmeDao().window(listOf(ProgrammeEntity.key(src.id, "b")), 0, Long.MAX_VALUE).map { it.title })
+        assertEquals(listOf("unlisted0"), db.programmeDao().window(listOf(ProgrammeEntity.key(src.id, "unlisted")), 0, Long.MAX_VALUE).map { it.title })
+        assertEquals(xml.toByteArray().size.toLong(), bytes.last())
+    }
+
+    @Test
     fun asksForAFreshGuideWithThePlaylistsUserAgent() = runTest { // #76
         server.enqueue(MockResponse().setBody(Buffer().write(fixture())))
         val src = source("/guide.xml")

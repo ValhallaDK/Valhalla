@@ -99,7 +99,14 @@ class Updater(private val context: Context, private val http: OkHttpClient, priv
             release("latest")
         } catch (e: Exception) {
             if (e is CancellationException) throw e
-            Log.i("Updater", "Update check failed: $e") // offline or GitHub down: try again next time
+            lastCheck = System.currentTimeMillis() // don't repeat failed checks on every short foreground/background transition
+            if (e is IOException && e.message == "HTTP 404") {
+                // Dev builds can belong to a public repository with no published releases.
+                available.value = null
+                Log.i("Updater", "No published update available")
+                return@withContext true
+            }
+            Log.i("Updater", "Update check failed: ${e.javaClass.simpleName}")
             return@withContext false
         }
         lastCheck = System.currentTimeMillis()

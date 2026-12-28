@@ -212,10 +212,11 @@ class ProviderRepository(
         return id
     }
 
-    suspend fun syncIfStale(providerId: Long, maxAge: Duration = 24.hours): SyncResult? {
-        val p = db.providerDao().get(providerId) ?: return null
+    suspend fun syncIfStale(providerId: Long, maxAge: Duration = 24.hours): SyncResult? = HeavyDataWork.withLock {
+        // Check freshness after waiting, not before: the launch/periodic/manual job ahead of us may have just synced it.
+        val p = db.providerDao().get(providerId) ?: return@withLock null
         val last = p.lastSync
-        return if (last == null || now() - last >= maxAge.inWholeMilliseconds) syncNow(providerId) else null
+        if (last == null || now() - last >= maxAge.inWholeMilliseconds) syncNowLocked(providerId) else null
     }
 
     /** Switches loading [kind] off for [providerId] and removes what it had, at once (a full sync would fetch the rest first). */
@@ -240,7 +241,10 @@ class ProviderRepository(
     val syncing = kotlinx.coroutines.flow.MutableStateFlow<Map<Long, org.imdtv.iptvtv.data.model.Kind>>(emptyMap())
 
     // Off the caller's thread: Settings calls from Main, and mapping/diffing 185k movies there froze the app (ANR).
-    suspend fun syncNow(providerId: Long, onStage: (SyncStage) -> Unit = {}, onProgress: (String) -> Unit = {}): SyncResult = withContext(Dispatchers.Default) {
+    suspend fun syncNow(providerId: Long, onStage: (SyncStage) -> Unit = {}, onProgress: (String) -> Unit = {}): SyncResult =
+        HeavyDataWork.withLock { syncNowLocked(providerId, onStage, onProgress) }
+
+    private suspend fun syncNowLocked(providerId: Long, onStage: (SyncStage) -> Unit = {}, onProgress: (String) -> Unit = {}): SyncResult = withContext(Dispatchers.Default) {
         val result = lockFor(providerId).withLock {
             // Read only after taking the lock: a queued sync must not reuse a provider that was deleted while it waited.
             val p = db.providerDao().get(providerId) ?: throw NoSuchElementException("No provider $providerId")

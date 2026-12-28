@@ -49,6 +49,7 @@ object LogCollector {
     fun read(c: Context): Pair<String, String> {
         val d = dir(c)
         fun t(n: String) = runCatching { File(d, n).takeIf { it.isFile }?.readText() }.getOrNull().orEmpty()
-        return t("prev.log") + t("app.log.1") to t("app.log")
+        val crash = runCatching { CrashReport.lastCrash(c).takeIf { it.isFile }?.readText() }.getOrNull().orEmpty()
+        return (t("prev.log") + t("app.log.1") + if (crash.isNotEmpty()) "\n--- Last app crash ---\n$crash\n" else "") to t("app.log")
     }
 }

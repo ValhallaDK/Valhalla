@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.sample
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
 import org.imdtv.iptvtv.IptvApp
 import org.imdtv.iptvtv.data.db.CategoryEntity
@@ -192,7 +193,8 @@ class VodViewModel(private val app: Application) : AndroidViewModel(app) {
                 val at = l.indexOfFirst { it.category.id >= 0 }.let { if (it < 0) l.size else it }
                 l.take(at) + extra + l.drop(at)
             } }
-        }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+        }.flowOn(kotlinx.coroutines.Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     val favourites: StateFlow<List<VodItem>> = combine(providerId, kind) { p, k -> p to k }
         .flatMapLatest { (p, k) -> c.settings.settings.map { it.favouritesPerPlaylist }.distinctUntilChanged().flatMapLatest { own -> if (own) c.db.favouriteDao().observe(p, k) else c.db.favouriteDao().observeShown(p, k) } }
@@ -231,7 +233,8 @@ class VodViewModel(private val app: Application) : AndroidViewModel(app) {
         .flatMapLatest { (cat, one, cats) -> if (cat?.id == CONTINUE_ID) continueWatching else kotlinx.coroutines.flow.flow {
             emit(cat?.let { inCategory(it.id, GRID_LIMIT) } ?: if (one) inCategories(cats.map { it.category.id }.filter { it >= 0 }) else emptyList())
         } }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+        .flowOn(kotlinx.coroutines.Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     /** The in-category search bar's text; [matches] null = no query, show the normal rows/grid. */
     val query = MutableStateFlow("")

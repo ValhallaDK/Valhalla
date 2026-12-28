@@ -112,11 +112,11 @@ private class HomeRow(val key: String, val title: Int, val channels: List<Pair<C
 
 /**
  * 1.3 Home (Celestial Glass, Liquid Glass, TV Friend): the guide's own preview top right with the highlighted channel's programme beside it,
- * then rows of what to watch: Continue Watching, favourites and sport on now, recent channels, Multi-Watch.
+ * then rows of what to watch: Continue Watching, favourites, sport and Danish channels.
  */
 @Composable
 fun HomeScreen(live: LiveViewModel, vod: VodViewModel, sports: org.imdtv.iptvtv.ui.sports.SportsViewModel, nav: @Composable () -> Unit,
-               onFullScreen: (ChannelEntity) -> Unit, onOpen: (VodItem) -> Unit, onMultiWatch: () -> Unit, onMatch: (Game) -> Unit) {
+               onFullScreen: (ChannelEntity) -> Unit, onOpen: (VodItem) -> Unit, onMatch: (Game) -> Unit) {
     val settings by live.settings.collectAsState()
     val hidden = settings.homeHidden
     val radarFeed by live.homeRadar.collectAsState()
@@ -125,7 +125,6 @@ fun HomeScreen(live: LiveViewModel, vod: VodViewModel, sports: org.imdtv.iptvtv.
     val series by remember { vod.continueWatchingOf(Kind.SERIES) }.collectAsState(null)
     val progress by vod.progress.collectAsState()
     val favourites by live.favouriteChannels.collectAsState()
-    val recents by live.recents.collectAsState()
     val progs by live.homeProgrammes.collectAsState()
     val now by live.now.collectAsState()
     val strip by live.strip.collectAsState()
@@ -146,16 +145,14 @@ fun HomeScreen(live: LiveViewModel, vod: VodViewModel, sports: org.imdtv.iptvtv.
         series?.takeIf { it.isNotEmpty() && "series" !in hidden }?.let { HomeRow("series", R.string.home_row_series, posters = it) },
         favourites.takeIf { it.isNotEmpty() && "favourites" !in hidden }?.let { l -> HomeRow("favourites", R.string.home_row_favourites, l.map { it to onNow(progs, it, now) }) },
         upcoming.takeIf { it.isNotEmpty() }?.let { HomeRow("upcoming", R.string.home_row_upcoming, matches = it) },
-        recents.takeIf { it.isNotEmpty() && "recent" !in hidden }?.let { l -> HomeRow("recent", R.string.home_row_recent, l.map { it to onNow(progs, it, now) }) },
     ).plus(tvStarts.map { row -> HomeRow(row.key, row.title, row.picks.map { it.ch to it.p }, later = !row.live) }).let { built -> val order = org.imdtv.iptvtv.data.settings.homeRowOrder(settings.homeOrder); built.sortedBy { order.indexOf(it.key) } }
-    val multi = "multiview" !in hidden
     // OK on a programme still to come offers Record and Remind me, as in the guide.
     val menus = remember(live) { org.imdtv.iptvtv.ui.live.GuideState(live, 0, androidx.compose.foundation.lazy.LazyListState(), false, previews = false) }
     org.imdtv.iptvtv.ui.live.GuideMenus(live, menus)
 
     // What the top shows: the card highlighted, else the channel in the preview.
     var hero by remember { mutableStateOf<Any?>(null) }
-    val heroCh = (hero as? ChannelEntity) ?: (recents + favourites).find { it.id == previewingId }
+    val heroCh = (hero as? ChannelEntity) ?: live.previewing
     (hero as? VodItem)?.let { item -> LaunchedEffect(item.detailKey) { delay(500); vod.loadDetail(item) } }
     // Resting on a channel plays it in the preview, as the guide does with Autoplay on Scroll.
     val heroLive = (hero as? ChannelEntity) ?: (hero as? GuideHit)?.takeIf { it.p.start <= now && now < it.p.stop }?.ch
@@ -164,15 +161,16 @@ fun HomeScreen(live: LiveViewModel, vod: VodViewModel, sports: org.imdtv.iptvtv.
     // Back from a details page or full screen lands on the card opened; a fresh Home on the first card.
     val keyOf = { r: HomeRow, i: Int -> r.radar.getOrNull(i)?.let { "radar:${it.channel.id}:${it.programme.start}" }
         ?: r.matches.getOrNull(i)?.let { "upcoming:${homeGameKey(it)}" }
-        ?: (r.key + ":" + (r.channels.getOrNull(i)?.first?.id ?: r.posters.getOrNull(i)?.id)) }
+        ?: r.channels.getOrNull(i)?.let { (ch, p) -> if (r.key == "favourites") "${r.key}:${ch.id}" else "${r.key}:${ch.id}:${p?.start ?: 0L}" }
+        ?: (r.key + ":" + r.posters.getOrNull(i)?.id) }
     val back = remember { live.homeKey }
     val first = remember { FocusRequester() }
-    val target = back?.takeIf { k -> rows.any { r -> (0 until r.size).any { keyOf(r, it) == k } } || (k == "multiview" && multi) }
-        ?: rows.firstOrNull()?.let { keyOf(it, 0) } ?: "multiview".takeIf { multi }
+    val target = back?.takeIf { k -> rows.any { r -> (0 until r.size).any { keyOf(r, it) == k } } }
+        ?: rows.firstOrNull()?.let { keyOf(it, 0) }
     val loaded = movies != null && series != null
     val col = rememberLazyListState()
     // The card's row is scrolled to first: a row off screen isn't composed, so its card can't take focus.
-    val targetRow = rows.indexOfFirst { r -> target?.startsWith(r.key + ":") == true }.takeIf { it >= 0 } ?: if (target == "multiview") rows.size + (if (radarEmpty) 1 else 0) + (if (rows.isEmpty()) 1 else 0) else 0
+    val targetRow = rows.indexOfFirst { r -> target?.startsWith(r.key + ":") == true }.takeIf { it >= 0 } ?: 0
     // Rows arrive at different times (Sport On Now last): until a key is pressed, focus follows the target as they do,
     // so a fresh Home always starts on its top row (user, 18 Dec: it started on whichever row loaded first).
     // Rows show together once the guide's now-and-next is in (1 s at most: longer felt sluggish, user 18 Dec), and focus is
@@ -182,7 +180,7 @@ fun HomeScreen(live: LiveViewModel, vod: VodViewModel, sports: org.imdtv.iptvtv.
     val settled = loaded && (tvSchedule.ready || "sport" in hidden) || waited
     // A row arriving above after that (it was added off screen, user 18 Dec) brings Home back to its top, until a key is pressed.
     var touched by remember { mutableStateOf(false) }
-    LaunchedEffect(settled, rows.firstOrNull()?.key, targetRow, target) { if (settled && !touched) { col.scrollToItem(targetRow); androidx.compose.runtime.withFrameNanos { }; runCatching { first.requestFocus() } } }
+    LaunchedEffect(settled, rows.firstOrNull()?.key, targetRow, target) { if (settled && !touched && rows.isNotEmpty()) { col.scrollToItem(targetRow); androidx.compose.runtime.withFrameNanos { }; runCatching { first.requestFocus() } } }
 
     val backdrop = LocalGlassBackdrop.current
     val theme = LocalTheme.current
@@ -249,27 +247,10 @@ fun HomeScreen(live: LiveViewModel, vod: VodViewModel, sports: org.imdtv.iptvtv.
                 RowTitle(stringResource(R.string.home_row_radar), start, highlight = true)
                 Text(stringResource(R.string.radar_empty), fontSize = 13.sp, color = colors.muted, modifier = Modifier.padding(start = start, top = 6.dp, bottom = 10.dp, end = 32.dp))
             }
-            if (multi && settled) item("multiview") {
-                RowTitle(stringResource(R.string.home_row_multiview), start)
-                FocusBox(onClick = { live.homeKey = "multiview"; onMultiWatch() }, onFocused = { hero = null },
-                    modifier = Modifier.padding(start = start, top = 6.dp, bottom = 6.dp).then(if (target == "multiview") Modifier.focusRequester(first) else Modifier)) { f ->
-                    Row2(f) {
-                        Icon(painterResource(R.drawable.ic_multiwatch), contentDescription = null, tint = if (f) Color.Black else Color.White, modifier = Modifier.size(22.dp))
-                        Text("  " + stringResource(R.string.home_multiview_card), fontSize = 14.sp, fontWeight = FontWeight.Medium, color = if (f) Color.Black else Color.White)
-                    }
-                }
-            }
+
         }
     }
 }
-
-@Composable
-private fun Row2(focused: Boolean, content: @Composable () -> Unit) =
-    androidx.compose.foundation.layout.Row(
-        Modifier.size(340.dp, 72.dp).clip(RoundedCornerShape(12.dp)).then(if (focused) Modifier.background(LocalTheme.current.let { if (it.id.isPremium) it.colors.focus else Color.White }) else Modifier.glass(RoundedCornerShape(12.dp)).background(Color(0x1AFFFFFF)))
-            .padding(horizontal = 18.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) { content() }
 
 @Composable
 private fun RowTitle(text: String, start: androidx.compose.ui.unit.Dp, highlight: Boolean = false) =

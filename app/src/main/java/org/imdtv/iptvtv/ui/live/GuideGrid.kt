@@ -33,6 +33,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.collect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
@@ -211,6 +215,12 @@ fun GuideGrid(
     }
     if (merging != null) androidx.compose.ui.window.Popup(alignment = Alignment.BottomCenter) {
         org.imdtv.iptvtv.ui.InfoBar(stringResource(R.string.live_row_merge_hint, merging.ch.displayName(vm.strip.value)), Modifier.padding(bottom = 40.dp))
+    }
+    // Request EPG only for the viewport and nearby rows. Block-sized changes avoid a query on every D-pad press.
+    DisposableEffect(vm, state) { onDispose { vm.setGuideViewport(null) } }
+    LaunchedEffect(vm, state.list, move != null) {
+        if (move != null) vm.setGuideViewport(null)
+        else snapshotFlow { state.list.firstVisibleItemIndex / GUIDE_CHANNEL_PAGE }.collect { page -> vm.setGuideViewport(page) }
     }
     val programmes by vm.programmes.collectAsState()
     val now by vm.now.collectAsState()

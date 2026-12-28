@@ -34,6 +34,18 @@ class EpgMatcherTest {
 
     @After fun tearDown() { db.close() }
 
+    @Test fun liveKeysOnlyUsePublishedGenerationAndSelectedSources() = runTest {
+        val a = source(0)
+        val b = source(1)
+        xmltv(a, "live", "Live"); xmltv(a, "old", "Old"); xmltv(b, "other", "Other")
+        fun row(src: Long, id: String, gen: Int, stop: Long) =
+            org.imdtv.iptvtv.data.db.ProgrammeEntity(sourceId = src,
+                epgChannelKey = org.imdtv.iptvtv.data.db.ProgrammeEntity.key(src, id),
+                start = 1L, stop = stop, title = id, desc = null, episodeNum = null, icon = null, gen = gen)
+        db.programmeDao().insertAll(listOf(row(a, "live", 0, 100), row(a, "old", 0, 5), row(a, "old", 1, 200), row(b, "other", 0, 200)))
+        assertEquals(listOf("$a|live"), db.programmeDao().liveKeysForSources(listOf(a), 10))
+    }
+
     private suspend fun source(priority: Int, offset: Int = 0) =
         db.epgDao().insertSource(EpgSourceEntity(providerId = p, url = "http://e/$priority.xml", priority = priority, offsetMinutes = offset))
 

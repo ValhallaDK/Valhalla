@@ -325,13 +325,11 @@ private fun QHero(vm: LiveViewModel, modifier: Modifier) {
     }
 }
 
-/** Reference: celestial-q-home-sky-q.jpg. The focused title's backdrop and description on top; Continue watching and recent channels below. */
+/** Reference: celestial-q-home-sky-q.jpg. The focused title's backdrop and description on top; Continue watching and sport below. */
 @Composable
 private fun QHome(live: LiveViewModel, vod: VodViewModel, sports: SportsViewModel, nav: QNav, onOpen: (VodItem) -> Unit, onChannel: (ChannelEntity) -> Unit, onMatch: (Game) -> Unit) {
     val movies by remember { vod.continueWatchingOf(Kind.MOVIE) }.collectAsState(null)
     val series by remember { vod.continueWatchingOf(Kind.SERIES) }.collectAsState(null)
-    val recents by live.recents.collectAsState()
-    val recentProgs by live.recentProgrammes.collectAsState()
     val progress by vod.progress.collectAsState()
     val details by vod.details.collectAsState()
     val strip by live.strip.collectAsState()
@@ -365,7 +363,6 @@ private fun QHome(live: LiveViewModel, vod: VodViewModel, sports: SportsViewMode
                 is GuideHit -> h.p.title to (clockTime(h.p.start) + " · " + h.ch.displayName(strip) + (h.p.desc?.let { "\n$it" } ?: ""))
                 is Game -> (if (h.race != null) raceTitle(h) else h.home.name + " – " + h.away.name) to (h.leagueName + " · " + dayDate(h.start) + " · " + clockTime(h.start))
                 is RadarPick -> h.programme.title to (h.channel.displayName(strip) + " · " + org.imdtv.iptvtv.ui.clockTime(h.programme.start) + (h.programme.desc?.let { "\n$it" } ?: ""))
-                is ChannelEntity -> h.displayName(strip) to recentProgs[h.id]?.firstOrNull { it.start <= now && now < it.stop }?.let { p -> p.title + (p.desc?.let { "\n$it" } ?: "") }
                 else -> null to null
             }
             if (h is VodItem) Box { HomeBackdrop(details[h.detailKey]?.backdrop ?: h.poster) }
@@ -377,12 +374,11 @@ private fun QHome(live: LiveViewModel, vod: VodViewModel, sports: SportsViewMode
                 movies?.takeIf { it.isNotEmpty() }?.let { R.string.q_home_movies to it },
                 series?.takeIf { it.isNotEmpty() }?.let { R.string.q_home_series to it },
             )
-            if (loaded && rows.isEmpty() && recents.isEmpty() && radar.isEmpty() && matches.isEmpty() && tvStarts.isEmpty() && !radarEmpty)
+            if (loaded && rows.isEmpty() && radar.isEmpty() && matches.isEmpty() && tvStarts.isEmpty() && !radarEmpty)
                 Text(stringResource(R.string.q_home_empty), fontSize = 15.sp, color = Color.White, modifier = Modifier.padding(start = 20.dp, top = 200.dp, end = 40.dp))
-            // Recent channels first (user, 15 Dec: on top, so Home never opens scrolled down to an empty-looking page).
             val keyRows = listOfNotNull(radar.takeIf { it.isNotEmpty() }?.map(radarKey), matches.takeIf { it.isNotEmpty() }?.map(::gameKey)) +
                 tvStarts.map { row -> row.picks.map { tvKey(row.key, it) } } +
-                listOfNotNull(recents.takeIf { it.isNotEmpty() }?.map { "c${it.id}" }) + rows.map { (_, items) -> items.map { "v${it.id}" } }
+                rows.map { (_, items) -> items.map { "v${it.id}" } }
             val target = back?.takeIf { k -> keyRows.any { k in it } } ?: keyRows.firstOrNull()?.firstOrNull()
             val targetRow = keyRows.indexOfFirst { target in it }.coerceAtLeast(0)
             fun rowState(r: Int) = keyRows.getOrNull(r)?.indexOf(target)?.takeIf { it >= 0 } ?: 0
@@ -458,23 +454,6 @@ private fun QHome(live: LiveViewModel, vod: VodViewModel, sports: SportsViewMode
                         }
                     }
                 } }
-                if (recents.isNotEmpty()) item(key = "channels") {
-                    QRowTitle(stringResource(R.string.q_home_channels))
-                    LazyRow(state = androidx.compose.foundation.lazy.rememberLazyListState(rowState(keyRows.indexOfFirst { "c${recents.first().id}" in it }.coerceAtLeast(0))), horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(start = 16.dp, end = 40.dp, top = 6.dp, bottom = 6.dp)) {
-                        itemsIndexed(recents, key = { _, it -> it.id }) { _, ch ->
-                            FocusBox(onClick = { live.qHomeKey = "c${ch.id}"; onChannel(ch) }, onFocused = { hero = ch },
-                                modifier = if (target == "c${ch.id}") Modifier.focusRequester(first) else Modifier) { f ->
-                                Column(Modifier.width(150.dp)) {
-                                    Box(Modifier.size(150.dp, 84.dp).clip(RoundedCornerShape(4.dp)).background(Color(0x33000000))
-                                        .border(2.dp, if (f) Color.White else Color(0x339CC4FF), RoundedCornerShape(4.dp)).padding(14.dp)) {
-                                        ChannelLogo(ch, logoSource, Modifier.fillMaxSize())
-                                    }
-                                    Text(ch.displayName(strip), fontSize = 12.sp, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
-                                }
-                            }
-                        }
-                    }
-                }
                 rows.forEachIndexed { r, (label, items) ->
                     item(key = label) {
                         QRowTitle(stringResource(label))

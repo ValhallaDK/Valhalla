@@ -34,6 +34,20 @@ class GuideRepositoryTest {
         db.programmeDao().insertAll(listOf(ProgrammeEntity(sourceId = source, epgChannelKey = ProgrammeEntity.key(source, id),
             start = startMin * min, stop = stopMin * min, title = title, desc = null, episodeNum = null, icon = null)))
 
+    @Test fun differentOffsetsOnlyReturnTheCorrectLocalWindow() = runTest {
+        val s = db.epgDao().insertSource(EpgSourceEntity(providerId = p, url = "u", priority = 0))
+        val a = channel("a", 60)
+        val b = channel("b", -60)
+        db.epgDao().upsertLinks(listOf(EpgLinkEntity(a.id, s, "x", manual = false), EpgLinkEntity(b.id, s, "x", manual = false)))
+        prog(s, "x", 0, 60, "Early")
+        prog(s, "x", 120, 180, "Late")
+        val guide = GuideRepository(db).programmes(listOf(a, b), 60 * min, 120 * min)
+        assertEquals(listOf("Early"), guide[a.id]?.map { it.title })
+        assertEquals(listOf("Late"), guide[b.id]?.map { it.title })
+        assertEquals(60 * min, guide[a.id]?.first()?.start)
+        assertEquals(60 * min, guide[b.id]?.first()?.start)
+    }
+
     @Test
     fun linkedChannelGetsProgrammesInWindowUnlinkedGetsNone() = runTest {
         val s = db.epgDao().insertSource(EpgSourceEntity(providerId = p, url = "u", priority = 0))

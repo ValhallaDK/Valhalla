@@ -49,7 +49,16 @@ class XmltvParser {
 
     /** Reject unwanted channel/time windows before parsing titles, descriptions, categories or ratings. */
     fun parse(input: InputStream, onChannel: (XChannel) -> Unit, onProgramme: (XProgramme) -> Unit,
-              acceptProgramme: (String, Long, Long) -> Boolean): Int {
+              acceptProgramme: (String, Long, Long) -> Boolean): Int =
+        parseInternal(input, onChannel, onProgramme, acceptProgramme, null)
+
+    /** First pass over interleaved XMLTV: read channel names and IDs without decoding any programme timestamps or bodies. */
+    fun scanDirectory(input: InputStream, onChannel: (XChannel) -> Unit, onProgrammeId: (String) -> Unit) {
+        parseInternal(input, onChannel, {}, { _, _, _ -> false }, onProgrammeId)
+    }
+
+    private fun parseInternal(input: InputStream, onChannel: (XChannel) -> Unit, onProgramme: (XProgramme) -> Unit,
+                              acceptProgramme: (String, Long, Long) -> Boolean, directoryId: ((String) -> Unit)?): Int {
         // Channel schedules repeat timestamps. Cache within a single file, with a bound on memory.
         val times = HashMap<String, Long?>()
         fun time(value: String?): Long? {
@@ -78,6 +87,12 @@ class XmltvParser {
                     "channel" -> readChannel(p)?.let(onChannel)
                     "programme" -> {
                         val channel = p.getAttributeValue(null, "channel")?.trim()
+                        if (directoryId != null) {
+                            if (!channel.isNullOrEmpty()) directoryId(channel)
+                            skip(p)
+                            event = p.next()
+                            continue
+                        }
                         val start = time(p.getAttributeValue(null, "start"))
                         val stop = time(p.getAttributeValue(null, "stop"))
                         if (channel.isNullOrEmpty() || start == null || stop == null) {

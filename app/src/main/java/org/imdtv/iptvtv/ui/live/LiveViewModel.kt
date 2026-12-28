@@ -75,6 +75,16 @@ data class RailCategory(val category: CategoryEntity, val count: Int)
 /** Where the guide list was scrolled when it was left, so coming back from full screen doesn't move it. */
 data class GuidePos(val channelId: Long?, val index: Int, val offset: Int)
 
+/** Three 64-row pages cover the visible grid and a generous buffer for fast D-pad scrolling. */
+internal const val GUIDE_CHANNEL_PAGE = 64
+internal fun <T> guideViewportChannels(channels: List<T>, page: Int?): List<T> {
+    if (page == null || channels.size <= 3 * GUIDE_CHANNEL_PAGE) return channels
+    val current = page.coerceIn(0, channels.lastIndex / GUIDE_CHANNEL_PAGE)
+    val from = ((current - 1).coerceAtLeast(0)) * GUIDE_CHANNEL_PAGE
+    val to = ((current + 2) * GUIDE_CHANNEL_PAGE).coerceAtMost(channels.size)
+    return channels.subList(from, to)
+}
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class LiveViewModel(app: Application) : AndroidViewModel(app) {
     private val c = (app as IptvApp).container
@@ -168,7 +178,7 @@ class LiveViewModel(app: Application) : AndroidViewModel(app) {
         .flatMapLatest { (p, e, by) ->
             if (e == null) flowOf(null to emptyList())
             else combine(railRepo.channels(p, e), hideHeaders, strip) { list, hide, s ->
-                e.key to ChannelSort.sorted(if (hide) list.filterNot { isHeaderChannel(it.name) } else list, by, s)
+                e.key to ChannelSort.sorted(if (hide) list.filterNot { isHeaderChannel(it.name) } else list, by, s).distinctBy { it.id }
             }
         }
         .flowOn(kotlinx.coroutines.Dispatchers.Default) // filtering and sorting a very large category must not block focus/scroll
@@ -202,15 +212,29 @@ class LiveViewModel(app: Application) : AndroidViewModel(app) {
     val inPast = MutableStateFlow(false)
 
 
+    // The lazy grid reports its current page. Other specialised screens keep their existing full window.
+    private val guidePage = MutableStateFlow<Int?>(null)
+    internal fun setGuideViewport(page: Int?) { guidePage.value = page }
+
     val programmes: StateFlow<Map<Long, List<GuideProgramme>>> =
-        combine(channels, windowStart, c.db.epgDao().observeGuideVersion(), guideBump, inPast) { ch, w, _, _, past -> Triple(ch, w, past) } // reload after an EPG import
-        .mapLatest { (ch, w, past) ->
+        combine(channels, windowStart, c.db.epgDao().observeGuideVersion(), guideBump, inPast) { ch, w, _, _, past -> Triple(ch, w, past) }
+        .combine(guidePage) { request, page -> request to page }
+        .mapLatest { (request, page) ->
+            val (ch, w, past) = request
             if (provider.value == null) return@mapLatest emptyMap()
-            // In the past, Left needs the programme before the window too.
+            // Give the newly opened grid a moment to report its page instead of querying a huge category twice.
+            if (page == null && ch.size > 3 * GUIDE_CHANNEL_PAGE) delay(100)
             val from = minOf(w, System.currentTimeMillis()) - if (past) 6 * 3_600_000L else 0
-            guide.programmes(ch, from, w + WINDOW)
+            try {
+                guide.programmes(guideViewportChannels(ch, page), from, w + WINDOW)
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) {
+                android.util.Log.e("ValhallaGuide", "Local guide window failed", e)
+                emptyMap()
+            }
         }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+        .flowOn(kotlinx.coroutines.Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(3_000, replayExpirationMillis = 30_000), emptyMap())
 
     val focused = MutableStateFlow<ChannelEntity?>(null)
 
@@ -295,7 +319,7 @@ class LiveViewModel(app: Application) : AndroidViewModel(app) {
     init {
         viewModelScope.launch {
             val p = provider.filterNotNull().first()
-            kotlinx.coroutines.delay(4_000)
+            kotlinx.coroutines.delay(45_000)
             c.search.warm(p.id, strip.value, listOf(org.imdtv.iptvtv.data.model.Kind.LIVE))
         }
     }
@@ -497,12 +521,12 @@ class LiveViewModel(app: Application) : AndroidViewModel(app) {
      *  so zapping and the next Back use it. */
     fun toPlayingList(ch: ChannelEntity) {
         val entries = rail.value?.map { it.entry } ?: return
-        if (ch.id in channels.value.map { it.id }) return
+        if (channels.value.any { it.id == ch.id }) return
         (entries.find { it.key == previewedKey } ?: entries.find { it is RailEntry.Provider && it.category.id == ch.categoryId })?.let { select(it) }
     }
 
     /** [toPlayingList]'s key for [watched]. */
-    fun playingListKey(ch: ChannelEntity): String? = if (ch.id in channels.value.map { it.id }) ownListKey(ch) else previewedKey
+    fun playingListKey(ch: ChannelEntity): String? = if (channels.value.any { it.id == ch.id }) ownListKey(ch) else previewedKey
 
     fun preview(ch: ChannelEntity, ask: Boolean = true, key: String? = ownListKey(ch), source: ChannelEntity? = null) {
         previewed.value = ch
@@ -636,7 +660,7 @@ class LiveViewModel(app: Application) : AndroidViewModel(app) {
                 } catch (e: kotlinx.coroutines.CancellationException) { throw e }
                   catch (e: Exception) { android.util.Log.w("ValhallaHome", "Local schedule unavailable", e); org.imdtv.iptvtv.data.repo.HomeTvSchedule(ready = true) }
             }
-        }.onStart { emit(org.imdtv.iptvtv.data.repo.HomeTvSchedule()) }
+        }.flowOn(kotlinx.coroutines.Dispatchers.Default).onStart { emit(org.imdtv.iptvtv.data.repo.HomeTvSchedule()) }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(stopTimeoutMillis = 0, replayExpirationMillis = 0), org.imdtv.iptvtv.data.repo.HomeTvSchedule())
 
     /** Home › Sport On Now: the channels of the active playlist's visible live categories named like "Sport" (as the naijaping fork). */
@@ -649,10 +673,10 @@ class LiveViewModel(app: Application) : AndroidViewModel(app) {
             .mapLatest { (list, n) -> guide.programmes(list, n, n + 60_000L) }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
-    /** Home: now and next for its favourite and recent channels, refreshed with the guide. */
+    /** Home: now and next for its favourites, plus the currently previewed channel, refreshed with the guide. */
     val homeProgrammes: StateFlow<Map<Long, List<GuideProgramme>>> =
-        combine(recents, favouriteChannels, now, c.db.epgDao().observeGuideVersion()) { r, f, n, _ -> (f + r).distinctBy { it.id } to n }
-            .mapLatest { (list, n) -> guide.programmes(list, n, n + 12 * 3_600_000L)
+        combine(previewed, favouriteChannels, now, c.db.epgDao().observeGuideVersion()) { r, f, n, _ -> (f + listOfNotNull(r)).distinctBy { it.id } to n }
+            .mapLatest { (list, n) -> guide.programmes(list, n, n + 1)
                 // For Send logs: whether the guide gives Home's cards pictures (user, 18 Dec: none showed).
                 .also { m -> m.values.mapNotNull { l -> l.firstOrNull { it.start <= n && n < it.stop } }.let { on -> android.util.Log.i("Home", "${list.size} channels, ${on.size} on now, ${on.count { it.icon != null }} with a picture") } } }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
@@ -739,7 +763,7 @@ class LiveViewModel(app: Application) : AndroidViewModel(app) {
             if (ch == null) { typed.value = getApplication<Application>().getString(R.string.live_no_channel, n); delay(1_500); typed.value = ""; return@launch }
             typed.value = ""
             if (typedFullScreen) {
-                if (ch.id != focused.value?.id) if (ch.id in channels.value.map { it.id }) zapTo(ch) else switchTo(ch)
+                if (ch.id != focused.value?.id) if (channels.value.any { it.id == ch.id }) zapTo(ch) else switchTo(ch)
             } else {
                 selectCategoryOf(ch)
                 focused.value = ch
@@ -749,7 +773,7 @@ class LiveViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun selectCategoryOf(ch: ChannelEntity) {
-        if (ch.id in channels.value.map { it.id }) return
+        if (channels.value.any { it.id == ch.id }) return
         rail.value?.map { it.entry }?.find { it is RailEntry.Provider && it.category.id == ch.categoryId }?.let { select(it) }
     }
 

@@ -85,7 +85,7 @@ class EpgMatcher(
             if (openSource.isNotEmpty() && names.lastIndex !in openSource) rows.forEach { guideNames.getOrPut(ProgrammeEntity.key(s.id, it.xmltvId)) { ArrayList(1) } += it.displayName }
         }
         // A guide that has run out (provider feeds sometimes stop hours early) gives way to a later source that still has one.
-        val live = db.programmeDao().liveKeys(now()).toHashSet()
+        val live = if (sources.isEmpty()) emptySet() else db.programmeDao().liveKeysForSources(sources.map { it.id }, now()).toHashSet()
         // A playlist name with a typo ("SKY SPORT CKRECKT") finds its pictures by the name its own guide has for it; once per guide channel.
         val byGuideName = HashMap<String, Pair<Long, String>?>()
         fun fillByGuideName(l: EpgLinkEntity): Pair<Long, String>? {

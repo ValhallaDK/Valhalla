@@ -22,6 +22,8 @@ import org.imdtv.iptvtv.data.epg.EpgImporter
 import org.imdtv.iptvtv.data.epg.epgErrorStatus
 import org.imdtv.iptvtv.data.epg.epgOkStatus
 import org.imdtv.iptvtv.data.epg.selectSources
+import org.imdtv.iptvtv.data.epg.isXtreamXmltvUrl
+import org.imdtv.iptvtv.data.db.EpgSourceEntity
 import org.imdtv.iptvtv.data.settings.GuideKind
 import java.time.ZoneId
 import java.util.concurrent.TimeUnit
@@ -32,7 +34,31 @@ import kotlinx.coroutines.sync.withLock
 class EpgRefreshWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     // The periodic job and "Update now" are separate jobs that Android may start together: both imported the same guide into
     // the same generation, doubling every programme and the time (#76).
-    override suspend fun doWork(): Result = System.currentTimeMillis().let { queued -> running.withLock { refresh(queued) } }
+    override suspend fun doWork(): Result = System.currentTimeMillis().let { queued ->
+        org.imdtv.iptvtv.data.repo.HeavyDataWork.withLock {
+            // Like the catalogue sync, a big EPG must be allowed to finish instead of restarting every 10 minutes.
+            // Android may refuse a background foreground-service start; preserve the normal worker as a fallback.
+            runCatching { setForeground(getForegroundInfo()) }.onFailure {
+                if (it is CancellationException) throw it
+                Log.i(EpgImporter.TAG, "EPG foreground service unavailable: ${it.javaClass.simpleName}")
+            }
+            refresh(queued)
+        }
+    }
+
+    override suspend fun getForegroundInfo(): androidx.work.ForegroundInfo {
+        val context = applicationContext
+        val nm = context.getSystemService(android.app.NotificationManager::class.java)
+        val title = context.getString(org.imdtv.iptvtv.R.string.set_a_updating_guide)
+        if (android.os.Build.VERSION.SDK_INT >= 26) {
+            nm.createNotificationChannel(android.app.NotificationChannel("epg-update", title, android.app.NotificationManager.IMPORTANCE_MIN))
+        }
+        @Suppress("DEPRECATION")
+        val n = (if (android.os.Build.VERSION.SDK_INT >= 26) android.app.Notification.Builder(context, "epg-update") else android.app.Notification.Builder(context))
+            .setSmallIcon(org.imdtv.iptvtv.R.drawable.ic_tab_recordings).setContentTitle(title).setOngoing(true).setOnlyAlertOnce(true).build()
+        return if (android.os.Build.VERSION.SDK_INT >= 29) androidx.work.ForegroundInfo(3, n, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        else androidx.work.ForegroundInfo(3, n)
+    }
 
     /** [queued]: when this run was asked for; a source another run has imported since (keeping the same days) isn't imported again. */
     private suspend fun refresh(queued: Long): Result {
@@ -81,18 +107,36 @@ class EpgRefreshWorker(context: Context, params: WorkerParameters) : CoroutineWo
             if (sources.isEmpty() && p.id != active) continue
             val due = if (overdueOnly) sources.filter { overdue(it.lastFetched, started, settings.epgUpdateIntervalHours) } else sources
             val failedBefore = failed
-            val todo = due.filterNot { s -> importedThisRun(s.lastFetched, firstStart) || sameDays && (s.lastFetched ?: 0) >= queued }
+            // Download the provider's Xtream XMLTV before supplemental/community guides, without changing matching priority.
+            val automatic = inputData.getBoolean(AUTOMATIC, false)
+            val todo = prioritizeDownloads(due.filterNot { s ->
+                importedThisRun(s.lastFetched, firstStart) ||
+                    sameDays && (s.lastFetched ?: 0) >= queued ||
+                    sameDays && automatic && recentlyImported(s.lastFetched, started)
+            })
+            val wantedForRun = if (todo.isEmpty()) null else kotlinx.coroutines.withContext(org.imdtv.iptvtv.data.epg.GuideWork) {
+                c.epgMatcher.wanted(p.id)
+            }
             for ((i, s) in todo.withIndex()) {
                 val name = s.name ?: android.net.Uri.parse(s.url).host ?: ""
                 stage(GuideStage.DOWNLOADING, name, i + 1, todo.size, started)
                 // One bad source must not block the others; keep its previous guide (importer is atomic).
-                runCatching { c.epgImporter.import(s, settings.epgDaysToKeep, settings.epgPastDays, catchUp = settings.catchUpOn,
+                runCatching { c.epgImporter.import(s, settings.epgDaysToKeep, settings.epgPastDays, catchUp = settings.catchUpOn, wantedForRun = wantedForRun,
+                    onDownloading = { bytes -> stage(GuideStage.DOWNLOADING, name, i + 1, todo.size, started, bytes) },
                     onSaving = { stage(GuideStage.SAVING, name, i + 1, todo.size, started) }) }
                     .onSuccess { count ->
                         // A valid but empty guide is useful diagnostic information, not a successful programme load.
                         val status = if (count == 0) applicationContext.getString(org.imdtv.iptvtv.R.string.epg_no_programmes)
                         else epgOkStatus(applicationContext, System.currentTimeMillis(), count, ZoneId.systemDefault())
                         c.db.epgDao().setStatus(s.id, status)
+                        // Publish the panel's guide as soon as it is saved; a slow supplemental source must not hide it.
+                        if (count > 0 && p.id == active && isXtreamXmltvUrl(s.url) && todo.drop(i + 1).none { isXtreamXmltvUrl(it.url) } && i < todo.lastIndex) {
+                            stage(GuideStage.MATCHING, "", 0, 0, started)
+                            runCatching { c.epgMatcher.rematch(p.id, mode) }.onFailure { error ->
+                                if (error is CancellationException) throw error
+                                Log.w(EpgImporter.TAG, "Early guide match failed; will retry after remaining sources", error)
+                            }
+                        }
                     }
                     .onFailure {
                         if (it is CancellationException) throw it
@@ -101,7 +145,7 @@ class EpgRefreshWorker(context: Context, params: WorkerParameters) : CoroutineWo
                         c.db.epgDao().setStatus(s.id, epgErrorStatus(it))
                     }
             }
-            if (overdueOnly && failed - failedBefore == due.size) continue // nothing new to match
+            if ((overdueOnly || automatic) && failed - failedBefore == todo.size) continue // nothing new to match
             val t = System.currentTimeMillis()
             stage(GuideStage.MATCHING, "", 0, 0, started)
             val m = c.epgMatcher.rematch(p.id, mode)
@@ -115,13 +159,13 @@ class EpgRefreshWorker(context: Context, params: WorkerParameters) : CoroutineWo
     }
 
     /** #162: what the run is doing, read by [progress]. Best effort: a progress write that fails doesn't stop the run. */
-    private suspend fun stage(stage: GuideStage, source: String, i: Int, n: Int, started: Long) {
-        runCatching { setProgress(workDataOf(P_STAGE to stage.name, P_SOURCE to source, P_I to i, P_N to n, P_STARTED to started)) }
+    private suspend fun stage(stage: GuideStage, source: String, i: Int, n: Int, started: Long, bytes: Long = 0L) {
+        runCatching { setProgress(workDataOf(P_STAGE to stage.name, P_SOURCE to source, P_I to i, P_N to n, P_STARTED to started, P_BYTES to bytes)) }
             .onFailure { if (it is CancellationException) throw it }
     }
 
     companion object {
-        private const val P_STAGE = "stage"; private const val P_SOURCE = "source"; private const val P_I = "i"; private const val P_N = "n"; private const val P_STARTED = "started"
+        private const val P_STAGE = "stage"; private const val P_SOURCE = "source"; private const val P_I = "i"; private const val P_N = "n"; private const val P_STARTED = "started"; private const val P_BYTES = "bytes"
 
         /** The running refresh's stage (#162); null when none runs or it hasn't said yet. */
         fun progress(context: Context): kotlinx.coroutines.flow.Flow<GuideProgress?> =
@@ -131,11 +175,13 @@ class EpgRefreshWorker(context: Context, params: WorkerParameters) : CoroutineWo
 
         internal fun progressOf(d: androidx.work.Data): GuideProgress? {
             val stage = GuideStage.entries.find { it.name == d.getString(P_STAGE) } ?: return null
-            return GuideProgress(stage, d.getString(P_SOURCE).orEmpty(), d.getInt(P_I, 0), d.getInt(P_N, 0), d.getLong(P_STARTED, 0L))
+            return GuideProgress(stage, d.getString(P_SOURCE).orEmpty(), d.getInt(P_I, 0), d.getInt(P_N, 0), d.getLong(P_STARTED, 0L), d.getLong(P_BYTES, 0L))
         }
 
-        private val running = kotlinx.coroutines.sync.Mutex()
-        private var lastDays: Pair<Int, Int>? = null // under [running]
+        internal fun prioritizeDownloads(sources: List<EpgSourceEntity>): List<EpgSourceEntity> =
+            sources.sortedBy { !isXtreamXmltvUrl(it.url) }
+
+        private var lastDays: Pair<Int, Int>? = null // under HeavyDataWork
 
         /** A restarted run skips a source imported since its [firstStart]; null = this is its first attempt (or that isn't known). */
         fun importedThisRun(lastFetched: Long?, firstStart: Long?) = lastFetched != null && firstStart != null && lastFetched >= firstStart
@@ -150,6 +196,10 @@ class EpgRefreshWorker(context: Context, params: WorkerParameters) : CoroutineWo
         fun overduePolicy(states: List<WorkInfo.State>) = if (WorkInfo.State.RUNNING in states) ExistingWorkPolicy.KEEP else ExistingWorkPolicy.REPLACE
 
         private const val OVERDUE = "overdue"
+        private const val AUTOMATIC = "automatic"
+
+        internal fun recentlyImported(lastFetched: Long?, now: Long) =
+            lastFetched != null && now - lastFetched in 0..TimeUnit.MINUTES.toMillis(5)
 
         /**
          * The app is back on screen: guides that are overdue are fetched now. In standby the periodic run fails (no network, or no
@@ -158,9 +208,12 @@ class EpgRefreshWorker(context: Context, params: WorkerParameters) : CoroutineWo
          */
         fun runOverdue(context: Context) {
             val wm = WorkManager.getInstance(context)
-            val infos = wm.getWorkInfosForUniqueWork(NAME_OVERDUE)
+            val infos = wm.getWorkInfos(androidx.work.WorkQuery.fromUniqueWorkNames(listOf(NOW, NAME_OVERDUE, "epg-refresh")))
             infos.addListener({
-                val states = runCatching { infos.get().map { it.state } }.getOrDefault(emptyList())
+                val all = runCatching { infos.get() }.getOrDefault(emptyList())
+                // A fresh update already running/queued will fetch those guides. A failed retry waiting hours must not block overdue work.
+                if (all.any { (NOW in it.tags && it.state == WorkInfo.State.ENQUEUED && it.runAttemptCount == 0) || it.state == WorkInfo.State.RUNNING }) return@addListener
+                val states = all.filter { it.periodicityInfo == null && NOW !in it.tags }.map { it.state }
                 wm.enqueueUniqueWork(NAME_OVERDUE, overduePolicy(states), OneTimeWorkRequestBuilder<EpgRefreshWorker>()
                     .setInitialDelay(15, TimeUnit.SECONDS).setInputData(workDataOf(OVERDUE to true)).build())
             }, Runnable::run)
@@ -171,13 +224,16 @@ class EpgRefreshWorker(context: Context, params: WorkerParameters) : CoroutineWo
 
         // The IPTV endpoint itself decides whether it is reachable. Some TV boxes have a working local/provider
         // network but Android does not report usable internet. Foreground-triggered work must still attempt the feed.
-        internal fun immediateRequest() = OneTimeWorkRequestBuilder<EpgRefreshWorker>().addTag(NOW).build()
+        internal fun immediateRequest(automatic: Boolean = false) = OneTimeWorkRequestBuilder<EpgRefreshWorker>()
+            .addTag(NOW).setInputData(workDataOf(AUTOMATIC to automatic))
+            .apply { if (automatic) setInitialDelay(10, TimeUnit.SECONDS) }.build()
 
         /** UPDATE keeps the period's timing but applies a changed interval. */
         fun schedule(context: Context, intervalHours: Int) {
             WorkManager.getInstance(context).enqueueUniquePeriodicWork(
                 "epg-refresh", ExistingPeriodicWorkPolicy.UPDATE,
-                PeriodicWorkRequestBuilder<EpgRefreshWorker>(intervalHours.toLong(), TimeUnit.HOURS).setConstraints(network).build(),
+                PeriodicWorkRequestBuilder<EpgRefreshWorker>(intervalHours.toLong(), TimeUnit.HOURS)
+                    .setInitialDelay(intervalHours.toLong(), TimeUnit.HOURS).setConstraints(network).build(),
             )
         }
 
@@ -223,7 +279,7 @@ class EpgRefreshWorker(context: Context, params: WorkerParameters) : CoroutineWo
                 // Replace a legacy queued request that still waits on Android's network classification; leave active work alone.
                 val legacyQueued = all.any { it.state == WorkInfo.State.ENQUEUED && it.constraints.requiredNetworkType != NetworkType.NOT_REQUIRED } && WorkInfo.State.RUNNING !in states
                 (if (legacyQueued || !automatic && retrying && WorkInfo.State.RUNNING !in states) ExistingWorkPolicy.REPLACE else policy(states, automatic, backlogOnly))?.let {
-                    wm.enqueueUniqueWork(NOW, it, immediateRequest())
+                    wm.enqueueUniqueWork(NOW, it, immediateRequest(automatic))
                 }
             }, Runnable::run)
         }
@@ -250,4 +306,4 @@ class EpgRefreshWorker(context: Context, params: WorkerParameters) : CoroutineWo
 
 enum class GuideStage { DOWNLOADING, SAVING, MATCHING }
 /** [i] of [n] guides; [started]: when the run began (the stopwatch). */
-data class GuideProgress(val stage: GuideStage, val source: String, val i: Int, val n: Int, val started: Long)
+data class GuideProgress(val stage: GuideStage, val source: String, val i: Int, val n: Int, val started: Long, val downloadedBytes: Long = 0L)

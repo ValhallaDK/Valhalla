@@ -265,7 +265,8 @@ fun guideProgressText(p: org.imdtv.iptvtv.work.GuideProgress, /** The guide's st
         org.imdtv.iptvtv.work.GuideStage.SAVING -> stringResource(R.string.set_a_guide_saving, p.source, p.i, p.n)
         org.imdtv.iptvtv.work.GuideStage.MATCHING -> stringResource(R.string.set_a_guide_matching)
     }
-    return "$stage · ${stopwatch(now - p.started)}"
+    val transferred = if (p.stage == org.imdtv.iptvtv.work.GuideStage.DOWNLOADING && p.downloadedBytes > 0L) " · ${p.downloadedBytes / (1024 * 1024)} MB" else ""
+    return "$stage$transferred · ${stopwatch(now - p.started)}"
 }
 
 /** 42 s → "0:42", 1 h 2 min → "1:02:00". */

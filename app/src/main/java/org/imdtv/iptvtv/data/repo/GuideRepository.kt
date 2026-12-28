@@ -2,6 +2,7 @@ package org.imdtv.iptvtv.data.repo
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.ensureActive
 import org.imdtv.iptvtv.data.db.AppDatabase
 import org.imdtv.iptvtv.data.db.ChannelEntity
 import org.imdtv.iptvtv.data.db.ProgrammeEntity
@@ -66,19 +67,21 @@ class GuideRepository(private val db: AppDatabase,
             c.id to (ProgrammeEntity.key(s.id, l.fillXmltvId ?: return@mapNotNull null) to effectiveOffsetMinutes(c, s) * MIN)
         }.toMap()
         if (offsets.isEmpty()) return@withContext withNames(channels, emptyMap(), from, to)
-        val slack = (offsets.values + fills.values).maxOf { kotlin.math.abs(it.second) }
-        val byKey = (offsets.values + fills.values).map { it.first }.distinct().chunked(SQL_CHUNK)
-            .flatMap { db.programmeDao().window(it, from - slack, to + slack) }
-            .groupBy { it.epgChannelKey }
-        // SD, HD and UHD copies frequently share the same EPG key and offset. Convert/fill the schedule only once.
+        // Query each offset's actual time window, rather than loading up to 24 extra hours for every
+        // channel just because one source or station has a large time correction.
         val converted = HashMap<Pair<String, Long>, List<GuideProgramme>>()
-        fun of(ko: Pair<String, Long>?) = ko?.let { k ->
-            converted.getOrPut(k) {
-                val (key, off) = k
-                byKey[key].orEmpty().asSequence().filter { it.stop + off > from && it.start + off < to }
-                    .map { GuideProgramme(it.title, it.desc, it.episodeNum, it.start + off, it.stop + off, it.ageRating, icon = it.icon) }.toList()
+        for ((off, keys) in (offsets.values + fills.values).distinct().groupBy { it.second }) {
+            ensureActive()
+            val programmes = keys.map { it.first }.chunked(SQL_CHUNK)
+                .flatMap { db.programmeDao().window(it, subtractOffset(from, off), subtractOffset(to, off)) }
+            for ((key, entries) in programmes.groupBy { it.epgChannelKey }) {
+                converted[key to off] = entries.map {
+                    GuideProgramme(it.title, it.desc, it.episodeNum, it.start + off, it.stop + off, it.ageRating, icon = it.icon)
+                }
             }
-        }.orEmpty()
+        }
+        // SD, HD and UHD copies sharing a guide key and offset reuse the converted schedule.
+        fun of(ko: Pair<String, Long>?) = ko?.let { converted[it] }.orEmpty()
         val schedules = HashMap<Pair<Pair<String, Long>, Pair<String, Long>?>, List<GuideProgramme>>()
         val found = offsets.mapValues { (id, ko) ->
             val fill = fills[id]
@@ -100,6 +103,12 @@ class GuideRepository(private val db: AppDatabase,
             generateSequence(day0) { it + DAY }.takeWhile { it < to }.map { GuideProgramme(title, null, null, it, it + DAY, fromName = true) }.toList()
         }
         return found + extra
+    }
+
+    private fun subtractOffset(time: Long, off: Long): Long = when {
+        off < 0 && time > Long.MAX_VALUE + off -> Long.MAX_VALUE
+        off > 0 && time < Long.MIN_VALUE + off -> Long.MIN_VALUE
+        else -> time - off
     }
 
     private companion object { const val MIN = 60_000L; const val DAY = 24 * 60 * MIN }

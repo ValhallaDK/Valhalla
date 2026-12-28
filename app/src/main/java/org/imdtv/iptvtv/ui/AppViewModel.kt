@@ -250,7 +250,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** 1.3: Multi-Watch's channel panel is open (Home's card, the "+ Add a channel" tile, a tile's Add channel). */
     var multiPickerOpen by androidx.compose.runtime.mutableStateOf(false)
 
-    /** Home's Multi-Watch card: Multi-Watch with its channel panel open, even with no channel in it yet. */
+    /** SportsHub's Multi-Watch button: Multi-Watch with its channel panel open, even with no channel in it yet. */
     fun openMultiWatch() {
         multiPickerOpen = true
         if (stack.value.last() != Screen.MultiWatch) { player.toBackground(); push(Screen.MultiWatch) }

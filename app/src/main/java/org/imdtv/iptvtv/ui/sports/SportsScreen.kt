@@ -29,6 +29,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -222,7 +223,7 @@ internal fun GameCard(g: Game, favTeams: Set<String>, modifier: Modifier = Modif
 
 @Composable
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
-fun SportsScreen(vm: SportsViewModel, live: LiveViewModel, nav: @Composable () -> Unit, onFull: (ChannelEntity) -> Unit, onMatch: (Game) -> Unit,
+fun SportsScreen(vm: SportsViewModel, live: LiveViewModel, nav: @Composable () -> Unit, onFull: (ChannelEntity) -> Unit, onMatch: (Game) -> Unit, onMultiWatch: () -> Unit,
                  /** Celestial Q: the picture plays in its left column, so the pane keeps the score card. */ colPreview: Boolean = false) {
     val s by vm.settings.collectAsState()
     val page by vm.page.collectAsState()
@@ -239,7 +240,7 @@ fun SportsScreen(vm: SportsViewModel, live: LiveViewModel, nav: @Composable () -
         @Composable fun PagePill(res: Int, p: SportsPage) =
             Pill(stringResource(res), if (page == p) Modifier.focusRequester(pageFocus) else Modifier, selected = page == p) { vm.page.value = p }
         // Above the pages: the sport drop-down opens over them.
-        Row(Modifier.zIndex(1f).padding(start = 24.dp, top = 62.dp).focusProperties { enter = { pageFocus } }.focusGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.zIndex(1f).padding(start = 24.dp, top = 62.dp, end = 24.dp).horizontalScroll(rememberScrollState()).focusProperties { enter = { pageFocus } }.focusGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             // The sport first: every page below is for it (the open page stays, now for the sport picked).
             val sports = Sport.entries.filter { it.key in s.sports }
             // All sports is for Games; the other pages are always one sport's.
@@ -254,6 +255,7 @@ fun SportsScreen(vm: SportsViewModel, live: LiveViewModel, nav: @Composable () -
             PagePill(R.string.sports_followed_leagues, SportsPage.LEAGUES)
             PagePill(R.string.sports_standings, SportsPage.STANDINGS)
             PagePill(R.string.sports_settings, SportsPage.SETTINGS)
+            Pill(stringResource(R.string.home_row_multiview), selected = false) { vm.returning = true; onMultiWatch() }
         }
         // Opened from the nav (whose tab left composition with the old screen, taking focus with it): start on the page pills.
         LaunchedEffect(Unit) { if (!vm.returning) { androidx.compose.runtime.withFrameNanos { }; runCatching { pageFocus.requestFocus() } } }

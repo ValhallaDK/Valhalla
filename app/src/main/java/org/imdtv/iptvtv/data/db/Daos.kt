@@ -508,6 +508,15 @@ abstract class ProgrammeDao {
     @Query("""SELECT p.epgChannelKey FROM (SELECT epgChannelKey, MAX(start) AS s FROM programme GROUP BY epgChannelKey) m
         JOIN programme p ON p.epgChannelKey = m.epgChannelKey AND p.start = m.s WHERE p.stop > :now GROUP BY p.epgChannelKey""")
     abstract suspend fun liveKeys(now: Long): List<String>
+    /** Indexed lookup per distinct channel in the selected sources, not a scan through every programme of every playlist.
+     * Ignore an incomplete/old import generation: only the source's published guide can be used for matching. */
+    @Query("""SELECT CAST(e.sourceId AS TEXT) || '|' || e.xmltvId
+        FROM (SELECT DISTINCT sourceId, xmltvId FROM epg_channel WHERE sourceId IN (:sources)) e
+        JOIN epg_source s ON s.id = e.sourceId
+        WHERE (SELECT p.stop FROM programme p
+          WHERE p.epgChannelKey = CAST(e.sourceId AS TEXT) || '|' || e.xmltvId AND p.gen = s.gen
+          ORDER BY p.start DESC LIMIT 1) > :now""")
+    abstract suspend fun liveKeysForSources(sources: List<Long>, now: Long): List<String>
     @Query("DELETE FROM programme") abstract suspend fun deleteAll()
 }
 
@@ -547,7 +556,8 @@ interface EpgDao {
     suspend fun deleteManualLinks(providerId: Long)
     /** What the guides call the channels [providerId]'s are linked to. */
     @Query("""SELECT DISTINCT e.displayName FROM epg_link l JOIN channel ch ON ch.id = l.channelId JOIN epg_channel e ON e.sourceId = l.sourceId AND e.xmltvId = l.xmltvId
-        WHERE ch.providerId = :providerId""") suspend fun linkedGuideNames(providerId: Long): List<String>
+        LEFT JOIN category cat ON cat.id = ch.categoryId
+        WHERE ch.providerId = :providerId AND ch.hidden = 0 AND coalesce(cat.hidden, 0) = 0""") suspend fun linkedGuideNames(providerId: Long): List<String>
     @Query("SELECT * FROM epg_link WHERE channelId IN (:ids)") suspend fun linksFor(ids: List<Long>): List<EpgLinkEntity>
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun upsertLinks(list: List<EpgLinkEntity>)
     /** Copies each channel's linked guide icon to channel.epgLogo; only changed rows are written. */

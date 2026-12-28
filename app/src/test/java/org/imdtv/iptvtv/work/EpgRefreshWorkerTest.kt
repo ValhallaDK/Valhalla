@@ -9,6 +9,15 @@ import androidx.work.WorkInfo
 import org.junit.Test
 
 class EpgRefreshWorkerTest {
+    @Test fun providerXmltvDownloadsFirstWithoutChangingSourcePriority() {
+        val open = org.imdtv.iptvtv.data.db.EpgSourceEntity(id = 1, providerId = 1, url = "https://e/guide.xml.gz", priority = 0)
+        val panel = org.imdtv.iptvtv.data.db.EpgSourceEntity(id = 2, providerId = 1, url = "http://panel:8080/xmltv.php", priority = 1)
+        assertEquals(listOf(panel, open), EpgRefreshWorker.prioritizeDownloads(listOf(open, panel)))
+        assertTrue(EpgRefreshWorker.recentlyImported(1_000L, 2_000L))
+        assertFalse(EpgRefreshWorker.recentlyImported(1_000L, 400_000L))
+        assertFalse(EpgRefreshWorker.recentlyImported(null, 2_000L))
+    }
+
     @Test
     fun partialFailuresRetryButSuccessfulSourcesAreSkipped() {
         assertTrue(EpgRefreshWorker.retryOverdue(failed = 1, attempt = 0))
