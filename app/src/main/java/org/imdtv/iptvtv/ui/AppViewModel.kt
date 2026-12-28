@@ -93,6 +93,9 @@ data class FormState(
     val job: FormJob = FormJob.ADD, val notice: String? = null, val name: String = "", val m3u: Boolean = false, val guide: Boolean = true, val providerId: Long? = null,
     /** The Dispatcharr key check failed ([error] says why): the form offers Save anyway. */
     val keyAnyway: Boolean = false,
+    val setupCategories: List<org.imdtv.iptvtv.data.db.CategoryEntity>? = null,
+    val setupCountryCounts: List<org.imdtv.iptvtv.data.db.CountryCount> = emptyList(),
+    val setupMatchLanguage: Boolean = false,
 ) {
     val canWatchDuringImport: Boolean get() = busy && job == FormJob.ADD && result == null && providerId != null && load?.liveReady == true
 }
@@ -395,17 +398,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 if (continued()) return@startImport
                 val countries = c.db.categoryDao().countryCounts(id)
+                val categories = org.imdtv.iptvtv.data.repo.setupCategoryOrder(c.db.categoryDao().allKinds(id))
                 currentCoroutineContext().ensureActive() // cancelled at the very end: removed, not half kept
                 if (continued()) return@startImport
                 c.providerRepository.setActive(id)
                 if (continued()) return@startImport
                 hasProvider = true
-                EpgRefreshWorker.runNow(getApplication())
+                // Start the guide after the user saves their visible categories, not while choosing them.
                 // Loaded through a certificate Android refused (LenientTls): said once, here, so the user knows what they accepted.
                 val cert = runCatching { java.net.URI(entity.url).host }.getOrNull()?.takeIf { it in org.imdtv.iptvtv.data.net.LenientTls.untrusted }
                     ?.let { str(R.string.set_b_untrusted_cert) }
-                show { it.copy(busy = false, load = null, result = r, countries = countries, providerId = id, notice = listOfNotNull(cert, missing).joinToString("\n\n").ifEmpty { null }) }
-                if (countries.size < 2) chooseCountries(null)
+                show { it.copy(busy = false, load = null, result = r, countries = countries.ifEmpty { null },
+                    setupCategories = categories.ifEmpty { null }, setupCountryCounts = countries, providerId = id,
+                    notice = listOfNotNull(cert, missing).joinToString("\n\n").ifEmpty { null }) }
+                if (categories.isEmpty()) saveSetupCategories(emptyList())
             } catch (e: Exception) {
                 // Cancelled or failed: don't leave a half-added provider behind; the user will retry with corrected details.
                 withContext(NonCancellable) { id?.let { continuedImports.remove(it); c.providerRepository.remove(it) } }
@@ -452,21 +458,50 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         form.value = if (form.value.result != null) form.value.copy(busy = false, load = null) else FormState(job = form.value.job)
     }
 
-    /** The new playlist's countries to show (null = as they are), [matchTv] = also the "Match TV language" setting, for categories added later; then its well-known channels. Only changed ones are written, so a category hidden by a rule stays hidden. */
+    /** Bulk country selection is only a draft; the next page can refine it per TV/movie/series category. */
     fun chooseCountries(shown: Set<String?>?, matchTv: Boolean = false) {
-        val s = form.value
-        val id = s.providerId ?: return
-        val changed = s.countries.orEmpty().filter { shown != null && it.hidden == it.country in shown }
-        startImport(s.copy(countries = null, busy = true, load = LoadState.popular(System.currentTimeMillis()))) { show ->
-            withContext(NonCancellable) {
-                if (matchTv) c.settings.update { it.copy(matchTvLanguage = true) }
-                for (hide in listOf(true, false)) {
-                    val cs = changed.filter { it.hidden != hide }.map { it.country }
-                    cs.filterNotNull().takeIf { it.isNotEmpty() }?.let { c.db.categoryDao().setHiddenForCountries(id, it, hide) }
-                    if (null in cs) c.db.categoryDao().setHiddenForNoCountry(id, hide)
+        val state = form.value
+        val rows = state.setupCategories ?: return
+        val draft = org.imdtv.iptvtv.data.repo.setupCountries(rows, state.countries.orEmpty(), shown)
+        form.value = state.copy(countries = null, setupCategories = draft, setupMatchLanguage = matchTv, error = null)
+    }
+
+    /** Return to country selection without losing category-by-category changes or the custom order. */
+    fun reopenSetupCountries(draft: List<org.imdtv.iptvtv.data.db.CategoryEntity>) {
+        val state = form.value
+        if (state.setupCategories == null) return
+        val grouped = draft.groupBy { it.country }
+        val countries = state.setupCountryCounts.map { country ->
+            country.copy(hidden = grouped[country.country].orEmpty().all { it.hidden })
+        }
+        if (countries.isNotEmpty()) form.value = state.copy(countries = countries, setupCategories = draft, error = null)
+    }
+
+    /** Save visibility and order for the new playlist, then import its guide and suggest favourites. */
+    fun saveSetupCategories(draft: List<org.imdtv.iptvtv.data.db.CategoryEntity>) {
+        val state = form.value
+        val id = state.providerId ?: return
+        if (state.busy || state.result == null) return
+        startImport(state.copy(countries = null, setupCategories = null, error = null, busy = true, load = LoadState.popular(System.currentTimeMillis()))) { show ->
+            try {
+                withContext(NonCancellable) {
+                    org.imdtv.iptvtv.data.repo.CategoryRepository(c.db).saveSetup(id, draft)
+                    if (state.setupMatchLanguage) c.settings.update { it.copy(matchTvLanguage = true) }
+                    EpgRefreshWorker.runNow(getApplication())
                 }
+            } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
+                android.util.Log.w("AppViewModel", "Initial category settings failed", e)
+                show { state.copy(countries = null, setupCategories = draft, error = loadError(e), busy = false, load = null) }
+                return@startImport
             }
-            val popular = if (s.result?.channels == 0) emptyList() else popularIn(id)
+            val popular = try {
+                if (state.result.channels == 0) emptyList() else popularIn(id)
+            } catch (e: Exception) {
+                currentCoroutineContext().ensureActive()
+                android.util.Log.w("AppViewModel", "Finding popular channels failed", e)
+                emptyList()
+            }
             show { it.copy(busy = false, load = null, popular = popular.ifEmpty { null }) }
         }
     }

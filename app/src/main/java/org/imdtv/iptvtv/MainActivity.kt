@@ -166,6 +166,7 @@ class MainActivity : ComponentActivity() {
             val fit = minOf(conf.screenWidthDp / 960f, conf.screenHeightDp / 540f) * density.density
             CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(fit, 1f),
                 LocalTheme provides theme, LocalGlassBackdrop provides backdrop,
+                org.imdtv.iptvtv.ui.LocalPointerNavigation provides remember { org.imdtv.iptvtv.ui.pointerNavigation(this@MainActivity) },
                 org.imdtv.iptvtv.ui.LocalShowNumbers provides app.settings.collectAsState().value.showChannelNumbers,
                 org.imdtv.iptvtv.ui.LocalRailHoldJump provides app.settings.collectAsState().value.railHoldJump,
                 org.imdtv.iptvtv.ui.LocalShowCategoryCounts provides app.settings.collectAsState().value.showCategoryCounts,
@@ -463,6 +464,11 @@ class MainActivity : ComponentActivity() {
                         org.imdtv.iptvtv.ui.SideNav(tab, selectTab, Modifier.align(Alignment.CenterStart).padding(start = 28.dp).onFocusChanged { menuFocused = it.hasFocus }.autoHide(settings.autoHideMenu, menuFocused),
                             menuFocus, listOfNotNull(Tab.HOME.takeIf { settings.homeOn }) + org.imdtv.iptvtv.ui.visibleTabs(settings.recordingOn, settings.sportsTab))
                     } else screens(null)
+                    if (org.imdtv.iptvtv.ui.LocalPointerNavigation.current &&
+                        org.imdtv.iptvtv.ui.pointerBackVisible(top, stack.size, grid != null)) {
+                        org.imdtv.iptvtv.ui.PointerBackButton(onBack = { onBackPressedDispatcher.onBackPressed() },
+                            modifier = Modifier.align(Alignment.TopStart).padding(start = 4.dp, top = 8.dp))
+                    }
                     // keyed: live → catch-up (Restart) swaps one Player for another here, and PlayerScreen's live-only state calls must not be reused
                     (top as? Screen.Player ?: leaving)?.let { p -> androidx.compose.runtime.key(p) {
                         // Read every time, never inside a ?.let: a state read only once a film's url is known shifted Compose's slots (crash on a film's start).

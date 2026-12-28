@@ -107,6 +107,30 @@ class CategoryRepositoryTest {
     }
 
     @Test
+    fun initialSetupSavesOnlyVisibilityAndOrderAndSurvivesCatalogueRefresh() = runTest {
+        val p = db.insertTestProvider("first")
+        val q = db.insertTestProvider("second")
+        val source = FakeSource(liveCats = listOf(live("1", "DK A"), live("2", "GB B"), live("3", "DK C")),
+            channels = listOf(channel("x", "X", cat = "1")))
+        val sync = CatalogueSync(db)
+        sync.sync(p, source)
+        sync.sync(q, source)
+        val before = db.categoryDao().all(p, Kind.LIVE)
+        val other = db.categoryDao().all(q, Kind.LIVE)
+        val first = before.first()
+        db.categoryDao().update(first.copy(customName = "My name", parentalLock = true))
+        val draft = setupVisibility(moveSetupCategories(before, Kind.LIVE, setOf(before.last().id), SetupMove.TOP), setOf(before[1].id), false)
+        repo.saveSetup(p, draft + other.map { it.copy(hidden = true) })
+        sync.sync(p, source)
+        val saved = db.categoryDao().all(p, Kind.LIVE)
+        assertEquals(listOf("3", "1", "2"), saved.map { it.remoteId })
+        assertEquals(listOf("3", "1"), order(p))
+        assertEquals("My name", saved.single { it.id == first.id }.customName)
+        org.junit.Assert.assertTrue(saved.single { it.id == first.id }.parentalLock)
+        assertEquals(other, db.categoryDao().all(q, Kind.LIVE))
+    }
+
+    @Test
     fun hiddenAndOrderSurviveSync() = runTest {
         val p = db.insertTestProvider()
         val src = FakeSource(liveCats = listOf(live("1", "A"), live("2", "B"), live("3", "C")),

@@ -110,7 +110,13 @@ internal fun MenuFrame(title: String, onDismiss: () -> Unit, /** Beside the list
                     else Modifier.heightIn(max = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp - 64).dp))
                 .clip(RoundedCornerShape(12.dp)).background(Color(0xF2101A3A)).padding(20.dp),
         ) {
-            Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = LocalTheme.current.colors.muted, maxLines = 2,
+            if (LocalPointerNavigation.current) {
+                Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    PointerBackButton(onBack = onDismiss)
+                    Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = LocalTheme.current.colors.muted,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                }
+            } else Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = LocalTheme.current.colors.muted, maxLines = 2,
                 overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(bottom = 10.dp))
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(2.dp)) { content(first) } // compact: the channel menu's 13 items fit a 1080p screen unscrolled
@@ -126,6 +132,7 @@ internal fun MenuFrame(title: String, onDismiss: () -> Unit, /** Beside the list
         else if (e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0) { armed = true; false } else true
     }) {
         Row(Modifier.padding(start = 14.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (LocalPointerNavigation.current) PointerBackButton(onBack = onDismiss, modifier = Modifier.padding(end = 12.dp))
             LocalMenuIcon.current?.let { androidx.compose.foundation.layout.Box(Modifier.padding(end = 12.dp).width(56.dp).then(Modifier.height(34.dp)), contentAlignment = Alignment.Center) { it() } }
             Text(title, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = LocalTheme.current.colors.muted, maxLines = 3, overflow = TextOverflow.Ellipsis)
         }

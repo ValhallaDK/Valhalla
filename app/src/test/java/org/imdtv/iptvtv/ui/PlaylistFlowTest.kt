@@ -160,6 +160,23 @@ class PlaylistFlowTest {
         focusedOn("Continue"); rule.onNodeWithText("Match TV Language (English)").assertDoesNotExist()
     }
 
+    @Test fun categoriesCanBeHiddenAndMovedTogetherBeforeSaving() {
+        val rows = (1L..3L).map { id ->
+            org.imdtv.iptvtv.data.db.CategoryEntity(id = id, providerId = 1, kind = org.imdtv.iptvtv.data.model.Kind.LIVE,
+                remoteId = id.toString(), name = "Category $id", sortOrder = id.toInt(), country = "DK")
+        }
+        var result: List<org.imdtv.iptvtv.data.db.CategoryEntity>? = null
+        show { CategorySetupScreen(FormState(setupCategories = rows), { result = it }, {}) }
+        rule.onNodeWithText("Category 2").performClick()
+        rule.onNodeWithText("Sort categories").performClick()
+        rule.onNodeWithText("Category 2").performClick()
+        rule.onNodeWithText("Category 3").performClick()
+        rule.onNodeWithText("Move to top").performClick()
+        rule.onNodeWithText("Save and continue").performClick()
+        assertEquals(listOf(2L, 3L, 1L), result!!.map { it.id })
+        assertEquals(listOf(2L), result!!.filter { it.hidden }.map { it.id })
+    }
+
     @Test fun findingChannelsCanBeSkipped() {
         var left = 0
         rule.mainClock.autoAdvance = false

@@ -143,7 +143,7 @@ private fun ProviderForm(vm: AppViewModel, settingsVm: org.imdtv.iptvtv.ui.setti
             }, mod)
     }
     val scroll = rememberScrollState()
-    val flow = state.busy || state.countries != null || state.popular != null || state.result != null
+    val flow = state.busy || state.countries != null || state.setupCategories != null || state.popular != null || state.result != null
     // Every page but Welcome, which has its own; not over a form scrolled under it.
     if (flow || when (page) { SetupPage.WELCOME -> false; SetupPage.FORM -> scroll.value == 0; else -> true }) SetupLogo()
     when {
@@ -153,6 +153,13 @@ private fun ProviderForm(vm: AppViewModel, settingsVm: org.imdtv.iptvtv.ui.setti
             return
         }
         state.countries != null -> { CountriesScreen(state, vm::chooseCountries); return }
+        state.setupCategories != null -> {
+            val sortSettings = settingsVm.settings.collectAsState().value
+            CategorySetupScreen(state, vm::saveSetupCategories, vm::reopenSetupCountries,
+                automaticSort = sortSettings.categoriesAz || sortSettings.categoryCountryPriority.isNotBlank(),
+                onUseManual = { settingsVm.update { it.copy(categoriesAz = false, categoryCountryPriority = "") } })
+            return
+        }
         // First run, before favourites (or the summary when there are none): pick a theme.
         firstRun && state.job == FormJob.ADD && !themeDone && (state.popular != null || state.result != null) -> {
             ThemePickScreen(settingsVm.settings.collectAsState().value.theme, onPick = { t -> settingsVm.update { it.withTheme(t) } }, onDone = { themeDone = true })
