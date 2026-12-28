@@ -52,11 +52,15 @@ jobs:
         run: |
           network_error='Received status code (429|502|503|504)|HTTP (response|status) code: ?(429|502|503|504).*https://(repo1\.maven\.org|repo\.maven\.apache\.org)/'
           for attempt in 1 2 3; do
+            # Alternate the test-only SDK download endpoint when Maven Central rate-limits the runner.
+            # The normal endpoint remains the default for local development.
+            mirror=()
+            if [ "$attempt" -eq 1 ] || [ "$attempt" -eq 3 ]; then mirror=(-ProbolectricSdkMirror=true); fi
             log="$RUNNER_TEMP/unit-tests-$attempt.log"
             # Never mistake an earlier attempt's report for a new network failure.
             rm -rf app/build/test-results/testDebugUnitTest
             set +e
-            ./gradlew --no-daemon :app:testDebugUnitTest 2>&1 | tee "$log"
+            ./gradlew --no-daemon "${mirror[@]}" :app:testDebugUnitTest 2>&1 | tee "$log"
             status=${PIPESTATUS[0]}
             set -e
             if [ "$status" -eq 0 ]; then exit 0; fi

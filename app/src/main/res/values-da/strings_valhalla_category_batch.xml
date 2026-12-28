@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="valhalla_category_select_many">Flyt flere kategorier</string>
+    <string name="valhalla_category_select_expl">Markér flere kategorier, og flyt dem samlet til toppen.</string>
+    <string name="valhalla_category_move_selected">Flyt valgte øverst</string>
+    <string name="valhalla_category_select_hint">OK: markér · Højre: flyt-knap · Tilbage: annullér</string>
+    <string name="valhalla_category_saving">Gemmer rækkefølgen…</string>
+    <string name="valhalla_category_save_failed">Kunne ikke gemme. Tryk OK for at prøve igen.</string>
+    <string name="valhalla_category_order_note">Alfabetisk sortering og landeprioritet kan tilsidesætte den manuelle rækkefølge i guiden.</string>
+    <plurals name="valhalla_category_move_count"><item quantity="one">Flyt %d valgt øverst</item><item quantity="other">Flyt %d valgte øverst</item></plurals>
+    <plurals name="valhalla_category_moved_count"><item quantity="one">%d kategori flyttet øverst</item><item quantity="other">%d kategorier flyttet øverst</item></plurals>
+</resources>

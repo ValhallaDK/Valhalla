@@ -258,6 +258,11 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
     private val moveLock = kotlinx.coroutines.sync.Mutex()
     fun move(cat: CategoryEntity, delta: Int) = launchFor { _ -> moveLock.withLock { categoryRepo.move(cat.providerId, cat.kind, cat.id, delta) } }
     fun moveTo(cat: CategoryEntity, index: Int) = launchFor { _ -> moveLock.withLock { categoryRepo.moveTo(cat.providerId, cat.kind, cat.id, index) } }
+    /** One transaction for the whole selection, even when Movies/Series show several playlists. */
+    suspend fun moveSelectedToTop(kind: Kind, selected: List<CategoryEntity>): Int = moveLock.withLock {
+        categoryRepo.moveSelectedToTop(kind, selected.filter { it.kind == kind }
+            .groupBy { it.providerId }.mapValues { (_, rows) -> rows.mapTo(HashSet()) { it.id } })
+    }
     // --- Sort by (issue #9), as the guide's long-press menu ---
     private fun strip() = org.imdtv.iptvtv.data.catalogue.channelStrip(nameStrip.value, settings.value.removeNameSymbols, settings.value.capitaliseNames)
     fun sortOf(e: org.imdtv.iptvtv.data.repo.RailEntry): Flow<org.imdtv.iptvtv.data.db.SortBy> =

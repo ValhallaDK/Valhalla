@@ -260,13 +260,27 @@ internal fun PageRows(pages: List<ChannelPage>, vm: SettingsViewModel, first: Fo
 @Composable
 private fun CategoryListPage(vm: SettingsViewModel, kind: Kind, first: FocusRequester, onClose: () -> Unit) {
     LaunchedEffect(kind) { vm.categoryKind.value = kind }
-    val rows = vm.categoryRows.collectAsState().value.filter { it.category.kind == kind } // not the previous kind's list
+    val allRows by vm.categoryRows.collectAsState()
+    val rows = remember(allRows, kind) { allRows.filter { it.category.kind == kind } } // not the previous kind's list
     /** Toggles pressed but not yet written back by the database: category id → hidden. */
     val pending = remember { androidx.compose.runtime.mutableStateMapOf<Long, Boolean>() }
     var moving by remember { mutableStateOf<Long?>(null) }
     var movedFrom by remember { mutableStateOf(0) }
-    BackHandler(enabled = moving == null, onBack = onClose)
+    val activeProvider by vm.providerId.collectAsState()
+    var selecting by remember(kind, activeProvider) { mutableStateOf(false) }
+    var selected by remember(kind, activeProvider) { mutableStateOf(emptySet<Long>()) }
+    var saving by remember { mutableStateOf(false) }
+    var saveFailed by remember { mutableStateOf(false) }
+    val actionFocus = remember { FocusRequester() }
     val list = rememberLazyListState()
+    BackHandler(enabled = moving == null) {
+        if (!saving) {
+            if (selecting) {
+                runCatching { actionFocus.requestFocus() }
+                selected = emptySet(); selecting = false; saveFailed = false
+            } else onClose()
+        }
+    }
     val moveFocus = remember { FocusRequester() }
     val keys = remember { CategoryMovePress() }
     val holdJob = remember { arrayOfNulls<kotlinx.coroutines.Job>(1) }
@@ -279,10 +293,11 @@ private fun CategoryListPage(vm: SettingsViewModel, kind: Kind, first: FocusRequ
         else vm.move(cat, action.direction)
     }
     // Movies and series list every playlist that has them: a heading per playlist when there's more than one.
-    val names = vm.providers.collectAsState().value.associate { it.id to it.name }
-    val entries: List<Any> = rows.groupBy { it.category.providerId }.let { g ->
-        if (g.size < 2) rows else g.flatMap { (id, l) -> listOf<Any>(id to names[id].orEmpty()) + l } }
-    val movingIndex = entries.indexOfFirst { it is CategoryRow && it.category.id == moving }
+    val providers by vm.providers.collectAsState()
+    val names = remember(providers) { providers.associate { it.id to it.name } }
+    val entries: List<Any> = remember(rows, names) { rows.groupBy { it.category.providerId }.let { g ->
+        if (g.size < 2) rows else g.flatMap { (id, l) -> listOf<Any>(id to names[id].orEmpty()) + l } } }
+    val movingIndex = if (moving == null) -1 else entries.indexOfFirst { it is CategoryRow && it.category.id == moving }
     // Keep the row being moved on screen (+2 for the Show all / Hide all rows above it).
     LaunchedEffect(moving, movingIndex) {
         if (movingIndex < 0) return@LaunchedEffect
@@ -295,11 +310,60 @@ private fun CategoryListPage(vm: SettingsViewModel, kind: Kind, first: FocusRequ
         }
     }
     val countHint = when (kind) { Kind.LIVE -> R.plurals.set_a_cat_hint_channels; Kind.MOVIE -> R.plurals.set_a_cat_hint_movies; Kind.SERIES -> R.plurals.set_a_cat_hint_series }
-    // Leaving the list (to the tabs or the group list) resets it, so coming back starts at the top.
-    LazyColumn(state = list, verticalArrangement = Arrangement.spacedBy(6.dp),
-        modifier = Modifier.onFocusChanged { if (!it.hasFocus && moving == null) scope.launch { list.scrollToItem(0) } }
+    val n = selected.size
+    val resources = androidx.compose.ui.platform.LocalContext.current.resources
+    var savedMessage by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(savedMessage) { if (savedMessage != null) { kotlinx.coroutines.delay(3_000); savedMessage = null } }
+    // Keep the action outside the scrolling list: it stays available even on a list of hundreds of categories.
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        SettingRow(
+            if (!selecting) stringResource(R.string.valhalla_category_select_many)
+            else if (n == 0) stringResource(R.string.valhalla_category_move_selected)
+            else pluralStringResource(R.plurals.valhalla_category_move_count, n, n),
+            when {
+                saving -> stringResource(R.string.valhalla_category_saving)
+                saveFailed -> stringResource(R.string.valhalla_category_save_failed)
+                selecting -> stringResource(R.string.valhalla_category_select_hint)
+                else -> stringResource(R.string.valhalla_category_select_expl)
+            }, null,
+            Modifier.focusRequester(first).focusRequester(actionFocus).focusProperties { canFocus = moving == null },
+            enabled = !saving && (!selecting || n > 0),
+        ) {
+            if (moving == null && !saving) {
+                if (!selecting) {
+                    selecting = true; selected = emptySet(); saveFailed = false
+                    scope.launch { list.scrollToItem(0) }
+                } else if (n > 0) {
+                    val chosen = rows.filter { it.category.id in selected }.map { it.category }
+                    saving = true; saveFailed = false
+                    scope.launch {
+                        try {
+                            val count = vm.moveSelectedToTop(kind, chosen)
+                            runCatching { actionFocus.requestFocus() }
+                            selected = emptySet(); selecting = false
+                            list.scrollToItem(0)
+                            savedMessage = resources.getQuantityString(R.plurals.valhalla_category_moved_count, count, count)
+                        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                        catch (e: Exception) { android.util.Log.w("CategoryList", "Could not move selected categories", e); saveFailed = true }
+                        finally { saving = false }
+                    }
+                }
+            }
+        }
+        val s by vm.settings.collectAsState()
+        if (selecting && (s.categoriesAz || s.categoryCountryPriority.isNotBlank())) {
+            Text(stringResource(R.string.valhalla_category_order_note), fontSize = 12.sp, color = LocalTheme.current.colors.muted)
+        }
+        // Leaving the list (to the tabs or the group list) resets it, unless a selection is in progress.
+        LazyColumn(state = list, verticalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier.weight(1f).onFocusChanged { if (!it.hasFocus && moving == null && !selecting) scope.launch { list.scrollToItem(0) } }
             // Keep the hold state on the list, not the lazy row (which may be recycled after a jump).
             .onPreviewKeyEvent { e ->
+                // From any category, Right takes the remote straight to the pinned action.
+                if (selecting && e.key == Key.DirectionRight) {
+                    if (e.type == KeyEventType.KeyDown) runCatching { actionFocus.requestFocus() }
+                    return@onPreviewKeyEvent true
+                }
                 val cat = rows.firstOrNull { it.category.id == moving }?.category ?: return@onPreviewKeyEvent false
                 val down = e.type == KeyEventType.KeyDown
                 val native = e.nativeKeyEvent
@@ -333,25 +397,35 @@ private fun CategoryListPage(vm: SettingsViewModel, kind: Kind, first: FocusRequ
                     else -> false
                 }
             }) {
-        item { SettingRow(stringResource(R.string.set_a_show_all), stringResource(when (kind) { Kind.LIVE -> R.string.set_a_show_all_live; Kind.MOVIE -> R.string.set_a_show_all_movies; Kind.SERIES -> R.string.set_a_show_all_series }), null, Modifier.focusRequester(first)) { pending.clear(); vm.setAllHidden(false) } }
-        item { SettingRow(stringResource(R.string.set_a_hide_all), stringResource(when (kind) { Kind.LIVE -> R.string.set_a_hide_all_live; Kind.MOVIE -> R.string.set_a_hide_all_movies; Kind.SERIES -> R.string.set_a_hide_all_series }), null) { pending.clear(); vm.setAllHidden(true) } }
+        if (!selecting) {
+            item { SettingRow(stringResource(R.string.set_a_show_all), stringResource(when (kind) { Kind.LIVE -> R.string.set_a_show_all_live; Kind.MOVIE -> R.string.set_a_show_all_movies; Kind.SERIES -> R.string.set_a_show_all_series }), null, Modifier.focusProperties { canFocus = moving == null }) { if (moving == null) { pending.clear(); vm.setAllHidden(false) } } }
+            item { SettingRow(stringResource(R.string.set_a_hide_all), stringResource(when (kind) { Kind.LIVE -> R.string.set_a_hide_all_live; Kind.MOVIE -> R.string.set_a_hide_all_movies; Kind.SERIES -> R.string.set_a_hide_all_series }), null, Modifier.focusProperties { canFocus = moving == null }) { if (moving == null) { pending.clear(); vm.setAllHidden(true) } } }
+        }
         items(entries, key = { if (it is CategoryRow) it.category.id else "h${(it as Pair<*, *>).first}" }) { e ->
             if (e !is CategoryRow) { Text((e as Pair<*, *>).second as String, fontSize = 15.sp, color = Color.White, modifier = Modifier.padding(top = 12.dp, bottom = 2.dp)); return@items }
             val r = e
             val cat = r.category
             val isMoving = moving == cat.id
+            val ticked = cat.id in selected
             // Shown at once: the write can queue behind a playlist sync or guide import for a while (user bug, 2026-11-12).
             val hidden = pending[cat.id] ?: cat.hidden
             LaunchedEffect(cat.hidden) { if (pending[cat.id] == cat.hidden) pending.remove(cat.id) }
             // OK toggles shown/hidden, a long OK picks the category up to move (user, 2026-11-13).
             // canFocus reads `moving` itself: the captured isMoving is stale when the lambda re-runs, which dropped focus.
             FocusBox(
-                onClick = { if (moving != null) finishMove() else { pending[cat.id] = !hidden; vm.setHidden(cat, !hidden) } }, // touch: any tap drops
+                onClick = {
+                    when {
+                        saving -> Unit
+                        moving != null -> finishMove()
+                        selecting -> { selected = if (ticked) selected - cat.id else selected + cat.id; saveFailed = false }
+                        else -> { pending[cat.id] = !hidden; vm.setHidden(cat, !hidden) }
+                    }
+                },
                 // Hold OK picks it up at once, as Manage channels (no Move up / Move down box).
                 modifier = Modifier.focusProperties { canFocus = moving == null || moving == cat.id }
                     .then(if (isMoving) Modifier.focusRequester(moveFocus) else Modifier)
                     .onLongOk {
-                        if (moving == null) {
+                        if (moving == null && !selecting && !saving) {
                             resetPress()
                             movedFrom = rows.filter { it.category.providerId == cat.providerId }.indexOfFirst { it.category.id == cat.id }
                             moving = cat.id
@@ -365,13 +439,22 @@ private fun CategoryListPage(vm: SettingsViewModel, kind: Kind, first: FocusRequ
                     Column(Modifier.weight(1f)) {
                         val fg = if (f || isMoving) Color.Black else Color.White
                         Text((if (isMoving) "↕ " else "") + cat.name.ifEmpty { stringResource(R.string.set_a_uncategorised) }, fontSize = 16.sp, color = fg, maxLines = 1)
-                        Text(if (isMoving) stringResource(R.string.set_a_category_move_hint) else pluralStringResource(countHint, r.count, r.count),
+                        Text(if (isMoving) stringResource(R.string.set_a_category_move_hint) else pluralStringResource(countHint, r.count, r.count) +
+                            if (selecting) " · " + stringResource(if (hidden) R.string.set_a_hidden else R.string.set_a_shown) else "",
                             fontSize = 12.sp, color = if (f || isMoving) Color(0xFF555555) else LocalTheme.current.colors.muted)
                     }
-                    if (!isMoving) Toggle(!hidden, f) // hidden while moving: the gold track would vanish into the gold row
+                    if (selecting) Box(Modifier.size(22.dp).clip(RoundedCornerShape(4.dp))
+                        .background(if (ticked) LocalTheme.current.colors.accent else Color.Transparent)
+                        .border(2.dp, if (ticked) LocalTheme.current.colors.accent else if (f) Color(0xFF555555) else LocalTheme.current.colors.muted, RoundedCornerShape(4.dp)),
+                        contentAlignment = Alignment.Center) { if (ticked) Text("✓", fontSize = 14.sp, color = Color.White) }
+                    else if (!isMoving) Toggle(!hidden, f) // hidden while moving: the gold track would vanish into the gold row
                 }
             }
         }
+        }
+    }
+    savedMessage?.let { msg ->
+        androidx.compose.ui.window.Popup(alignment = Alignment.BottomCenter) { org.imdtv.iptvtv.ui.InfoBar(msg, Modifier.padding(bottom = 40.dp)) }
     }
 }
 

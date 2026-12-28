@@ -23,6 +23,23 @@ class CategoryRepository(private val db: AppDatabase) {
     suspend fun moveTo(providerId: Long, kind: Kind, categoryId: Long, index: Int) =
         reorder(providerId, kind, categoryId) { _, last -> index.coerceIn(0, last) }
 
+    /** Move each playlist's selected categories as one stable block; the others keep their relative order. */
+    suspend fun moveSelectedToTop(kind: Kind, selectedByProvider: Map<Long, Set<Long>>): Int = db.withTransaction {
+        var moved = 0
+        for ((providerId, ids) in selectedByProvider) {
+            if (ids.isEmpty()) continue
+            val list = db.categoryDao().all(providerId, kind)
+            val (selected, rest) = list.partition { it.id in ids }
+            if (selected.isEmpty()) continue
+            moved += selected.size
+            val changed = (selected + rest).mapIndexedNotNull { i, c ->
+                if (c.sortOrder != i) c.copy(sortOrder = i) else null
+            }
+            if (changed.isNotEmpty()) db.categoryDao().update(changed)
+        }
+        moved
+    }
+
     private suspend fun reorder(providerId: Long, kind: Kind, categoryId: Long, target: (Int, Int) -> Int): Unit = db.withTransaction {
         val list = db.categoryDao().all(providerId, kind).toMutableList()
         val from = list.indexOfFirst { it.id == categoryId }
