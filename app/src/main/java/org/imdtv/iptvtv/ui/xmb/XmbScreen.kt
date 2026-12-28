@@ -83,6 +83,7 @@ import org.imdtv.iptvtv.ui.settings.SettingsGroup
 import org.imdtv.iptvtv.ui.vod.VodItem
 import org.imdtv.iptvtv.ui.vod.detailKey
 import org.imdtv.iptvtv.ui.vod.VodViewModel
+import org.imdtv.iptvtv.ui.vod.rememberDanishVodMetadata
 
 private val CLOCK get() = DateTimeFormatter.ofPattern(org.imdtv.iptvtv.ui.shortDatePattern() + " H:mm")
 private val CLOCK12 get() = DateTimeFormatter.ofPattern(org.imdtv.iptvtv.ui.shortDatePattern() + " " + org.imdtv.iptvtv.ui.clock12Pattern(), Locale.UK)
@@ -197,6 +198,7 @@ fun XmbScreen(
     }
     val focusedChannel = if (inFolder && x.column == XmbColumn.LIVE) channels.getOrNull(x.folderItem) else null
     val focusedVod = if (inFolder && x.column != XmbColumn.LIVE && x.column != XmbColumn.SETTINGS && x.column != XmbColumn.SEARCH) (vodMatches ?: grid).getOrNull(x.folderItem - 1) else null
+    val localized = rememberDanishVodMetadata(vod, focusedVod)
     val onVodBar = inFolder && (x.column == XmbColumn.MOVIES || x.column == XmbColumn.SERIES) && x.folderItem == 0
     val searchHit = if (inFolder && x.column == XmbColumn.SEARCH) section((x.folder ?: 1) - 1).getOrNull(x.folderItem) else null
     LaunchedEffect(focusedChannel?.id) { focusedChannel?.let { live.focused.value = it } }
@@ -341,7 +343,7 @@ fun XmbScreen(
                         Box(Modifier.size(150.dp, 225.dp).clip(RoundedCornerShape(6.dp)).background(Color(0x26FFFFFF))) {
                             v.poster?.let { AsyncImage(it, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
                         }
-                        org.imdtv.iptvtv.ui.ScrollingText(details[v.detailKey]?.plot.orEmpty(), maxLines = 6, fontSize = 13.sp, lineHeight = 18.sp, color = Color.White, modifier = Modifier.padding(top = 8.dp))
+                        org.imdtv.iptvtv.ui.ScrollingText((localized?.overview ?: details[v.detailKey]?.plot).orEmpty(), maxLines = 6, fontSize = 13.sp, lineHeight = 18.sp, color = Color.White, modifier = Modifier.padding(top = 8.dp))
                     }
                 }
             }

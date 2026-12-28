@@ -125,9 +125,7 @@ fun VodHomeScreen(vm: VodViewModel, nav: @Composable () -> Unit, onOpen: (VodIte
     val allOneList by vm.allOneList.collectAsState()
     val focused by vm.focused.collectAsState()
     val details by vm.details.collectAsState()
-    val metadataEnabled by vm.danishMetadataEnabled.collectAsState()
-    val danishMetadata by vm.danishMetadata.collectAsState()
-    val danish = androidx.compose.ui.platform.LocalConfiguration.current.locales[0].language == "da"
+    val localized = rememberDanishVodMetadata(vm, focused)
     val query by vm.query.collectAsState()
     val matches by vm.matches.collectAsState()
     val others by vm.otherPlaylists.collectAsState()
@@ -195,7 +193,7 @@ fun VodHomeScreen(vm: VodViewModel, nav: @Composable () -> Unit, onOpen: (VodIte
             // Right opens the category rail (#44): nothing to the bar's right takes focus, so Right went nowhere.
             onSide = { if (it > 0) railOpen = true else focusManager.moveFocus(androidx.compose.ui.focus.FocusDirection.Left) })
         focused?.let { Hero(it, details[it.detailKey], Modifier.padding(start = 50.dp, top = 100.dp).width(410.dp),
-            localized = danishMetadata[it.detailKey].takeIf { danish && metadataEnabled }) }
+            localized = localized) }
 
         val openRail = { railOpen = true }
         val railLeft = rememberRailLeft(openRail)
@@ -544,11 +542,8 @@ fun VodDetailScreen(vm: VodViewModel, item: VodItem, onPlay: (url: String, title
     val context = androidx.compose.ui.platform.LocalContext.current
     fun episodeTitle(ep: Episode) = context.getString(R.string.vod_episode_title, item.name, ep.season, ep.number)
     val play = remember { FocusRequester() }
-    val danish = androidx.compose.ui.platform.LocalConfiguration.current.locales[0].language == "da"
-    val metadataEnabled by vm.danishMetadataEnabled.collectAsState()
-    val localized = vm.danishMetadata.collectAsState().value[item.detailKey].takeIf { danish && metadataEnabled }
+    val localized = rememberDanishVodMetadata(vm, item, settleMs = 0)
     LaunchedEffect(item.detailKey) { vm.loadDetail(item); vm.loadTmdb(item); withFrameNanos { }; runCatching { play.requestFocus() } }
-    LaunchedEffect(item.detailKey, danish, metadataEnabled) { if (danish && metadataEnabled) vm.loadDanishMetadata(item) }
     val tmdb = vm.tmdb.collectAsState().value[item.detailKey]
     // #41 Stremio: Choose source lists every link the add-ons give (Play keeps taking the first); (title, episode, start, links).
     var sources by remember { mutableStateOf<SourcePick?>(null) }
@@ -637,6 +632,7 @@ fun VodDetailScreen(vm: VodViewModel, item: VodItem, onPlay: (url: String, title
                 }
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(13.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(end = 50.dp)) {
                     items(eps.filter { it.season == sel }, key = { it.remoteId }) { ep ->
+                        val localizedPlot = rememberDanishEpisodeOverview(vm, localized, ep)
                         val r = seriesRows.find { it.episode == ep.remoteId }
                         FocusBox(onClick = { onPlay(ep.streamUrl, episodeTitle(ep), ep.remoteId, resumeAt(r)) },
                             modifier = Modifier.width(216.dp).onLongOk { menuFor = ep }) { f ->
@@ -656,7 +652,7 @@ fun VodDetailScreen(vm: VodViewModel, item: VodItem, onPlay: (url: String, title
                                 }
                                 Text(ep.title, fontSize = 12.sp * org.imdtv.iptvtv.ui.LocalVodTitleScale.current, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1,
                                     overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp, bottom = 3.dp))
-                                ep.plot?.let { Text(it, fontSize = 9.5.sp, lineHeight = 13.sp, color = LocalTheme.current.colors.muted, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                                (localizedPlot ?: ep.plot)?.let { Text(it, fontSize = 9.5.sp, lineHeight = 13.sp, color = LocalTheme.current.colors.muted, maxLines = 2, overflow = TextOverflow.Ellipsis) }
                             }
                         }
                     }

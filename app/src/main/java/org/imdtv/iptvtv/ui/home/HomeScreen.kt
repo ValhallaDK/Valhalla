@@ -80,6 +80,7 @@ import org.imdtv.iptvtv.ui.vod.Poster
 import org.imdtv.iptvtv.ui.vod.VodItem
 import org.imdtv.iptvtv.ui.vod.detailKey
 import org.imdtv.iptvtv.ui.vod.VodViewModel
+import org.imdtv.iptvtv.ui.vod.rememberDanishVodMetadata
 import org.imdtv.iptvtv.ui.vod.progressFraction
 
 private const val HOUR = 3_600_000L
@@ -260,6 +261,7 @@ private fun RowTitle(text: String, start: androidx.compose.ui.unit.Dp, highlight
 @Composable
 private fun HomeHero(hero: Any?, ch: ChannelEntity?, progs: Map<Long, List<GuideProgramme>>, now: Long, strip: List<String>, vod: VodViewModel, modifier: Modifier) {
     val details by vod.details.collectAsState()
+    val localized = rememberDanishVodMetadata(vod, hero as? VodItem)
     Column(modifier) {
         when {
             hero is Game -> {
@@ -269,7 +271,7 @@ private fun HomeHero(hero: Any?, ch: ChannelEntity?, progs: Map<Long, List<Guide
             }
             hero is VodItem -> {
                 org.imdtv.iptvtv.ui.ScrollingLine(hero.name, fontSize = 26.sp, fontWeight = FontWeight.Medium, color = Color.White) // user, 21 Dec: a long title scrolls
-                details[hero.detailKey]?.plot?.let { org.imdtv.iptvtv.ui.ScrollingText(it, fontSize = 13.sp, lineHeight = 18.sp, color = Color.White.copy(alpha = .85f), maxLines = 7, modifier = Modifier.padding(top = 10.dp)) }
+                (localized?.overview ?: details[hero.detailKey]?.plot)?.let { org.imdtv.iptvtv.ui.ScrollingText(it, fontSize = 13.sp, lineHeight = 18.sp, color = Color.White.copy(alpha = .85f), maxLines = 7, modifier = Modifier.padding(top = 10.dp)) }
             }
             hero is GuideHit -> {
                 Text(clockTime(hero.p.start) + " · " + hero.ch.displayName(strip), fontSize = 14.sp, color = LocalTheme.current.colors.muted, maxLines = 1)

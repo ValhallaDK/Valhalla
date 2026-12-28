@@ -94,6 +94,7 @@ import org.imdtv.iptvtv.ui.live.rememberGuideState
 import org.imdtv.iptvtv.ui.theme.LocalTheme
 import org.imdtv.iptvtv.ui.vod.Poster
 import org.imdtv.iptvtv.ui.vod.VodViewModel
+import org.imdtv.iptvtv.ui.vod.rememberDanishVodMetadata
 import org.imdtv.iptvtv.ui.vod.progressFraction
 import org.imdtv.iptvtv.ui.vod.VodItem
 import org.imdtv.iptvtv.ui.vod.detailKey
@@ -349,6 +350,7 @@ private fun QHome(live: LiveViewModel, vod: VodViewModel, sports: SportsViewMode
     GuideMenus(live, menus)
     val radarKey = { pick: RadarPick -> "radar:${pick.channel.id}:${pick.programme.start}" }
     var hero by remember { mutableStateOf<Any?>(null) }
+    val localized = rememberDanishVodMetadata(vod, hero as? VodItem)
     val first = remember { FocusRequester() }
     val loaded = movies != null && series != null
     // The card opened last (user, 15 Dec: Back always landed on the first card), else the first one.
@@ -359,7 +361,7 @@ private fun QHome(live: LiveViewModel, vod: VodViewModel, sports: SportsViewMode
         Box(Modifier.padding(start = QCOL).fillMaxSize().clipToBounds()) {
             val h = hero
             val (title, desc) = when (h) {
-                is VodItem -> h.name to details[h.detailKey]?.plot
+                is VodItem -> h.name to (localized?.overview ?: details[h.detailKey]?.plot)
                 is GuideHit -> h.p.title to (clockTime(h.p.start) + " · " + h.ch.displayName(strip) + (h.p.desc?.let { "\n$it" } ?: ""))
                 is Game -> (if (h.race != null) raceTitle(h) else h.home.name + " – " + h.away.name) to (h.leagueName + " · " + dayDate(h.start) + " · " + clockTime(h.start))
                 is RadarPick -> h.programme.title to (h.channel.displayName(strip) + " · " + org.imdtv.iptvtv.ui.clockTime(h.programme.start) + (h.programme.desc?.let { "\n$it" } ?: ""))

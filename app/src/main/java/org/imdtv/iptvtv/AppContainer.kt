@@ -51,6 +51,10 @@ class AppContainer(context: Context) {
     val json: Json = xtreamJson()
     val onlineSubtitles by lazy { org.imdtv.iptvtv.data.source.OnlineSubtitles(http, appContext.cacheDir) }
     val tmdbClient by lazy { org.imdtv.iptvtv.data.addons.TmdbClient(http) }
+    val danishMetadata by lazy {
+        org.imdtv.iptvtv.data.addons.DanishMetadataRepository(
+            java.io.File(appContext.cacheDir, "tmdb-da-v2"), tmdbClient::danishMetadata, tmdbClient::danishEpisodeOverview)
+    }
     val tmdb by lazy { org.imdtv.iptvtv.data.addons.TmdbRatings(tmdbClient, db.tmdbDao(), titles = db.tmdbTitleDao()) }
     val autoLibrary by lazy {
         org.imdtv.iptvtv.data.addons.AutoLibrary(tmdbClient, db.tmdbTitleDao(),
