@@ -179,29 +179,22 @@ fun TopMenuRows(vm: SettingsViewModel, first: FocusRequester) {
 @Composable
 fun HomeRows(vm: SettingsViewModel, first: FocusRequester) {
     val s by vm.settings.collectAsState()
-    // Celestial Q has a separate Home layout. Don't expose switches for rows that layout never uses.
-    if (s.theme == ThemeId.CELESTIAL_Q) {
-        SwitchRow(stringResource(R.string.home_row_radar), stringResource(R.string.set_a_home_row_expl), "radar" !in s.homeHidden, Modifier.focusRequester(first)) { on ->
-            vm.update { it.copy(homeHidden = if (on) it.homeHidden - "radar" else it.homeHidden + "radar") }
-        }
-        if ("radar" !in s.homeHidden) RadarInterestRows(vm, s)
-        return
-    }
     val order = org.imdtv.iptvtv.data.settings.homeRowOrder(s.homeOrder)
     val titles = org.imdtv.iptvtv.data.settings.HOME_ROWS.toMap()
     val names = order.map { stringResource(titles.getValue(it)) }
-    SwitchRow(stringResource(R.string.home_page_on), stringResource(R.string.home_page_on_expl), s.homeOn, Modifier.focusRequester(first)) { on -> vm.update { it.copy(homeOn = on) } }
-    if (!s.homeOn) return
+    if (s.theme != ThemeId.CELESTIAL_Q) {
+        SwitchRow(stringResource(R.string.home_page_on), stringResource(R.string.home_page_on_expl), s.homeOn, Modifier.focusRequester(first)) { on -> vm.update { it.copy(homeOn = on) } }
+        if (!s.homeOn) return
+    }
     // In Home's order. Keyed by row, so a moved row's focus goes with it.
     order.forEachIndexed { i, key ->
         androidx.compose.runtime.key(key) {
             SettingsHeading(stringResource(titles.getValue(key)))
-            SwitchRow(stringResource(R.string.set_a_home_show), stringResource(R.string.set_a_home_row_expl), key !in s.homeHidden) { on ->
+            SwitchRow(stringResource(R.string.set_a_home_show), stringResource(R.string.set_a_home_row_expl), key !in s.homeHidden, if (s.theme == ThemeId.CELESTIAL_Q && i == 0) Modifier.focusRequester(first) else Modifier) { on ->
                 vm.update { it.copy(homeHidden = if (on) it.homeHidden - key else it.homeHidden + key) }
             }
             if (key in order) ChoiceRow(stringResource(R.string.set_a_top_position), stringResource(R.string.set_a_home_position_expl, i + 1, order.size), order.indices.toList(), i,
                 { n -> "${n + 1}  ${names[n]}" }) { to -> vm.update { it.copy(homeOrder = org.imdtv.iptvtv.data.settings.moveHomeRow(it.homeOrder, key, to)) } }
-            if (key == "radar" && key !in s.homeHidden) RadarInterestRows(vm, s)
         }
     }
     // Home's preview follows the guide's Autoplay on Scroll: the same switch, shown here too so it can be found.

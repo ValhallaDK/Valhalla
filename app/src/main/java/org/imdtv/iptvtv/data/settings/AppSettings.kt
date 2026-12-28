@@ -137,17 +137,17 @@ enum class LogoSize(@StringRes val labelRes: Int, val scale: Float) { MEDIUM(R.s
 /** Glass themes' top menu (1.3): how each tab is drawn, and how much the picture behind the bar is dimmed. */
 enum class TopMenuStyle(@StringRes val labelRes: Int) { ICON_NAME(R.string.set_a_top_style_icon_name), NAME(R.string.set_a_top_style_name), ICON(R.string.set_a_top_style_icon) }
 /** Home's rows, in their order on the page: key and title. */
-val HOME_ROWS = listOf("radar" to R.string.home_row_radar, "movies" to R.string.home_row_movies, "series" to R.string.home_row_series, "favourites" to R.string.home_row_favourites,
-    "soon" to R.string.home_row_soon_danish, "sport_soon" to R.string.home_row_sport_soon, "tonight" to R.string.home_row_tonight_danish,
-    "sport" to R.string.home_row_sport_live, "upcoming" to R.string.home_row_upcoming)
+val HOME_ROWS = listOf("sport" to R.string.home_row_sport_live, "sport_soon" to R.string.home_row_sport_soon,
+    "soon" to R.string.home_row_soon_danish)
 
-/** Home's content rows top to bottom: the saved order ([AppSettings.homeOrder]), unknown keys dropped; newly added sports rows are placed by the existing sports rows. */
+/** Only the three lightweight Home rows; preserve the relative order of any existing selections. */
 fun homeRowOrder(saved: List<String>): List<String> {
-    val all = listOf("radar", "sport", "sport_soon", "upcoming", "soon", "favourites", "tonight", "movies", "series") // Radar first on the default Home
+    val all = HOME_ROWS.map { it.first }
     val order = (saved.filter { it in all }.distinct() + all.filter { it !in saved }).toMutableList()
-    // Existing custom orders keep their relative positions; newly added sports rows appear by Sport On Now, not at the very bottom.
-    if ("sport" in saved && "sport_soon" !in saved) { order.remove("sport_soon"); order.add(order.indexOf("sport") + 1, "sport_soon") }
-    if (("sport" in saved || "sport_soon" in saved) && "upcoming" !in saved) { order.remove("upcoming"); order.add(maxOf(order.indexOf("sport"), order.indexOf("sport_soon")) + 1, "upcoming") }
+    if ("sport" in saved && "sport_soon" !in saved) {
+        order.remove("sport_soon")
+        order.add(order.indexOf("sport") + 1, "sport_soon")
+    }
     return order
 }
 

@@ -118,7 +118,7 @@ internal fun isHomeSportChannel(row: AutoRow): Boolean =
 internal data class HomeTvScheduleOptions(val danish: Boolean, val sport: Boolean, val evening: Boolean) {
     val enabled get() = danish || sport || evening
     companion object {
-        fun from(s: AppSettings) = HomeTvScheduleOptions("soon" !in s.homeHidden, "sport" !in s.homeHidden || "sport_soon" !in s.homeHidden, "tonight" !in s.homeHidden)
+        fun from(s: AppSettings) = HomeTvScheduleOptions("soon" !in s.homeHidden, "sport" !in s.homeHidden || "sport_soon" !in s.homeHidden, false)
     }
 }
 
@@ -225,7 +225,8 @@ internal fun isPreferredHomeSportProgramme(p: GuideProgramme, games: List<Game> 
     }
 }
 
-private fun norm(s: String) = s.lowercase(Locale.ROOT).replace(Regex("""[^\p{L}\p{N}]+"""), " ").trim()
+private val NORMALIZE_WORDS = Regex("""[^\p{L}\p{N}]+""")
+private fun norm(s: String) = s.lowercase(Locale.ROOT).replace(NORMALIZE_WORDS, " ").trim()
 private val QUALITY = Regex("""(?i)\b(?:4k|uhd|fhd|hd|sd)\b""")
 private fun channelTitle(s: String) = norm(nameGuideTitle(s).replace(QUALITY, ""))
 

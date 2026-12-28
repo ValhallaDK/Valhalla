@@ -1,8 +1,15 @@
 package org.imdtv.iptvtv.ui.sports
 
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.zIndex
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.activity.compose.BackHandler
@@ -712,35 +719,57 @@ private fun LeaguesPage(vm: SportsViewModel, s: AppSettings, sport: Sport) {
     }
 }
 
-/**
- * A button that drops [options] down under itself, over what's below, on the same screen; OK picks one, Back closes it.
- * Focus stays in the list while it's open. Put it above later siblings (zIndex) so the list draws over them.
- */
+/** Position the independent popup below its anchor, or above it when there is more room there. */
+internal fun sportsMenuPosition(anchor: IntRect, window: IntSize, direction: LayoutDirection, menu: IntSize, gap: Int): IntOffset {
+    val x = if (direction == LayoutDirection.Ltr) anchor.left else anchor.right - menu.width
+    val below = anchor.bottom + gap
+    val above = anchor.top - gap - menu.height
+    val y = if (below + menu.height <= window.height || above < 0) below else above
+    return IntOffset(x.coerceIn(0, (window.width - menu.width).coerceAtLeast(0)),
+        y.coerceIn(0, (window.height - menu.height).coerceAtLeast(0)))
+}
+
+/** A separate window avoids clipping inside the scrollable tabs; OK selects and Back restores the anchor. */
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun DropDown(label: String, options: List<String>, selected: Int, modifier: Modifier = Modifier, onPick: (Int) -> Unit) {
     var open by remember { mutableStateOf(false) }
+    var restoreFocus by remember { mutableStateOf(false) }
     val button = remember { FocusRequester() }
-    // The list keeps focus in while open; on close it lets go first, so focus can move back to the button (the trap refused
-    // it, and the closing list took focus away with it, to the top menu).
-    val leaving = remember { BooleanArray(1) }
+    val gap = with(androidx.compose.ui.platform.LocalDensity.current) { 4.dp.roundToPx() }
+    val position = remember(gap) {
+        object : PopupPositionProvider {
+            override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize) =
+                sportsMenuPosition(anchorBounds, windowSize, layoutDirection, popupContentSize, gap)
+        }
+    }
+    LaunchedEffect(open, restoreFocus) {
+        if (!open && restoreFocus) {
+            withFrameNanos { }
+            runCatching { button.requestFocus() }
+            restoreFocus = false
+        }
+    }
     Box {
-        Pill(label, modifier.focusRequester(button), selected = open) { open = !open }
-        if (open) {
+        Pill(label, modifier.focusRequester(button), selected = open) { if (options.isNotEmpty()) open = true }
+        if (open && options.isNotEmpty()) {
             val current = remember { FocusRequester() }
-            val close = { leaving[0] = true; runCatching { button.requestFocus() }; open = false }
-            BackHandler(onBack = close)
-            // Takes no room: drawn below the button, over the page.
-            Column(Modifier.layout { m, c -> val p = m.measure(c.copy(minWidth = 0, minHeight = 0, maxHeight = androidx.compose.ui.unit.Constraints.Infinity))
-                    layout(0, 0) { p.place(0, 38.dp.roundToPx()) } }
-                .width(280.dp).heightIn(max = 360.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xF21A1C24)).padding(6.dp)
-                .focusProperties { exit = { if (leaving[0]) FocusRequester.Default else FocusRequester.Cancel } }.focusGroup().verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                options.forEachIndexed { i, o ->
-                    Pill(o, (if (i == selected.coerceAtLeast(0)) Modifier.focusRequester(current) else Modifier).fillMaxWidth(), selected = i == selected) { close(); onPick(i) }
+            val close = { restoreFocus = true; open = false }
+            Popup(popupPositionProvider = position, onDismissRequest = close, properties = PopupProperties(focusable = true)) {
+                val shape = RoundedCornerShape(14.dp)
+                Column(Modifier.width(280.dp).heightIn(max = 360.dp).clip(shape).background(Color(0xFF1A1C24))
+                    .border(1.dp, Color(0x60FFFFFF), shape).padding(6.dp)
+                    .focusProperties { exit = { FocusRequester.Cancel } }.focusGroup().verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    options.forEachIndexed { i, o ->
+                        Pill(o, (if (i == selected.coerceIn(0, options.lastIndex)) Modifier.focusRequester(current) else Modifier).fillMaxWidth(), selected = i == selected) {
+                            close()
+                            onPick(i)
+                        }
+                    }
                 }
+                LaunchedEffect(selected, options.size) { withFrameNanos { }; runCatching { current.requestFocus() } }
             }
-            LaunchedEffect(Unit) { leaving[0] = false; runCatching { current.requestFocus() } }
         }
     }
 }

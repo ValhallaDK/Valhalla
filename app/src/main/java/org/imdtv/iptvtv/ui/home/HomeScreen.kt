@@ -25,7 +25,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -57,13 +56,10 @@ import org.imdtv.iptvtv.data.model.Kind
 import org.imdtv.iptvtv.data.repo.GuideProgramme
 import org.imdtv.iptvtv.data.repo.isHomeLiveSportEvent
 import org.imdtv.iptvtv.data.sports.Game
-import org.imdtv.iptvtv.data.sports.homeGameKey
 import org.imdtv.iptvtv.ui.dayDate
 import org.imdtv.iptvtv.ui.sports.Badge
 import org.imdtv.iptvtv.ui.sports.RaceCardLines
 import org.imdtv.iptvtv.ui.sports.raceTitle
-import org.imdtv.iptvtv.data.repo.RadarPick
-import org.imdtv.iptvtv.data.repo.RadarOptions
 import org.imdtv.iptvtv.ui.ChannelLogo
 import org.imdtv.iptvtv.ui.FocusBox
 import org.imdtv.iptvtv.ui.live.LiveViewModel
@@ -80,8 +76,6 @@ import org.imdtv.iptvtv.ui.vod.Poster
 import org.imdtv.iptvtv.ui.vod.VodItem
 import org.imdtv.iptvtv.ui.vod.detailKey
 import org.imdtv.iptvtv.ui.vod.VodViewModel
-import org.imdtv.iptvtv.ui.vod.rememberDanishVodMetadata
-import org.imdtv.iptvtv.ui.vod.progressFraction
 
 private const val HOUR = 3_600_000L
 
@@ -106,137 +100,88 @@ internal fun evening(now: Long, zone: java.time.ZoneId = java.time.ZoneId.system
 /** How far through [p] [now] is, 0..1. */
 internal fun progressOf(p: GuideProgramme, now: Long): Float = if (p.stop <= p.start) 0f else ((now - p.start).toFloat() / (p.stop - p.start)).coerceIn(0f, 1f)
 
-/** A Home row: its settings key, title and cards (channels, games on a channel, or posters). [later]: the programmes haven't started. */
-private class HomeRow(val key: String, val title: Int, val channels: List<Pair<ChannelEntity, GuideProgramme?>> = emptyList(), val posters: List<VodItem> = emptyList(), val later: Boolean = false, val radar: List<RadarPick> = emptyList(), val matches: List<Game> = emptyList()) {
-    val size get() = maxOf(channels.size, posters.size, matches.size)
-}
-
-/**
- * 1.3 Home (Celestial Glass, Liquid Glass, TV Friend): the guide's own preview top right with the highlighted channel's programme beside it,
- * then rows of what to watch: Continue Watching, favourites, sport and Danish channels.
- */
+/** Lightweight Home: only the three local EPG rows. The live preview is independent of the rows. */
 @Composable
-fun HomeScreen(live: LiveViewModel, vod: VodViewModel, sports: org.imdtv.iptvtv.ui.sports.SportsViewModel, nav: @Composable () -> Unit,
-               onFullScreen: (ChannelEntity) -> Unit, onOpen: (VodItem) -> Unit, onMatch: (Game) -> Unit) {
+fun HomeScreen(live: LiveViewModel, sports: org.imdtv.iptvtv.ui.sports.SportsViewModel, nav: @Composable () -> Unit,
+               onFullScreen: (ChannelEntity) -> Unit) {
     val settings by live.settings.collectAsState()
-    val hidden = settings.homeHidden
-    val radarFeed by live.homeRadar.collectAsState()
     val tvSchedule by live.homeTvSchedule.collectAsState()
-    val movies by remember { vod.continueWatchingOf(Kind.MOVIE) }.collectAsState(null)
-    val series by remember { vod.continueWatchingOf(Kind.SERIES) }.collectAsState(null)
-    val progress by vod.progress.collectAsState()
-    val favourites by live.favouriteChannels.collectAsState()
     val progs by live.homeProgrammes.collectAsState()
     val now by live.now.collectAsState()
     val strip by live.strip.collectAsState()
     val logoSource by live.logoSource.collectAsState()
     val previewingId by live.previewingId.collectAsState()
-
-    val upcoming = followedUpcomingGames(sports, settings, now)
-    val tvStarts = homeTvWidgets(tvSchedule, settings, sports, now)
-
-    val radarOptions = remember(settings) { RadarOptions.from(settings) }
-    val radar = remember(radarFeed, now, radarOptions) {
-        radarFeed.picks.filter { radarOptions.enabled && it.programme.stop > now && radarOptions.permits(it.programme) }
-    }
-    val radarEmpty = radarOptions.enabled && radarFeed.ready && radar.isEmpty()
-    val rows = listOfNotNull(
-        radar.takeIf { it.isNotEmpty() }?.let { l -> HomeRow("radar", R.string.home_row_radar, l.map { it.channel to it.programme }, radar = l) },
-        movies?.takeIf { it.isNotEmpty() && "movies" !in hidden }?.let { HomeRow("movies", R.string.home_row_movies, posters = it) },
-        series?.takeIf { it.isNotEmpty() && "series" !in hidden }?.let { HomeRow("series", R.string.home_row_series, posters = it) },
-        favourites.takeIf { it.isNotEmpty() && "favourites" !in hidden }?.let { l -> HomeRow("favourites", R.string.home_row_favourites, l.map { it to onNow(progs, it, now) }) },
-        upcoming.takeIf { it.isNotEmpty() }?.let { HomeRow("upcoming", R.string.home_row_upcoming, matches = it) },
-    ).plus(tvStarts.map { row -> HomeRow(row.key, row.title, row.picks.map { it.ch to it.p }, later = !row.live) }).let { built -> val order = org.imdtv.iptvtv.data.settings.homeRowOrder(settings.homeOrder); built.sortedBy { order.indexOf(it.key) } }
-    // OK on a programme still to come offers Record and Remind me, as in the guide.
+    val rows = homeTvWidgets(tvSchedule, settings, sports, now)
     val menus = remember(live) { org.imdtv.iptvtv.ui.live.GuideState(live, 0, androidx.compose.foundation.lazy.LazyListState(), false, previews = false) }
     org.imdtv.iptvtv.ui.live.GuideMenus(live, menus)
 
-    // What the top shows: the card highlighted, else the channel in the preview.
-    var hero by remember { mutableStateOf<Any?>(null) }
-    val heroCh = (hero as? ChannelEntity) ?: live.previewing
-    (hero as? VodItem)?.let { item -> LaunchedEffect(item.detailKey) { delay(500); vod.loadDetail(item) } }
-    // Resting on a channel plays it in the preview, as the guide does with Autoplay on Scroll.
-    val heroLive = (hero as? ChannelEntity) ?: (hero as? GuideHit)?.takeIf { it.p.start <= now && now < it.p.stop }?.ch
+    var hero by remember { mutableStateOf<GuideHit?>(null) }
+    val heroCh = live.previewing
+    val heroLive = hero?.takeIf { it.p.start <= now && now < it.p.stop }?.ch
+    // Keep the existing preview; deliberate focus dwell is required before switching channels.
     heroLive?.let { ch -> if (settings.autoplayOnScroll) LaunchedEffect(ch.id) { delay(1_000); if (previewingId != ch.id) live.preview(ch) } }
 
-    // Back from a details page or full screen lands on the card opened; a fresh Home on the first card.
-    val keyOf = { r: HomeRow, i: Int -> r.radar.getOrNull(i)?.let { "radar:${it.channel.id}:${it.programme.start}" }
-        ?: r.matches.getOrNull(i)?.let { "upcoming:${homeGameKey(it)}" }
-        ?: r.channels.getOrNull(i)?.let { (ch, p) -> if (r.key == "favourites") "${r.key}:${ch.id}" else "${r.key}:${ch.id}:${p?.start ?: 0L}" }
-        ?: (r.key + ":" + r.posters.getOrNull(i)?.id) }
+    fun keyOf(row: HomeTvStartRow, pick: GuideHit) = "${row.key}:${pick.ch.id}:${pick.p.start}"
     val back = remember { live.homeKey }
     val first = remember { FocusRequester() }
-    val target = back?.takeIf { k -> rows.any { r -> (0 until r.size).any { keyOf(r, it) == k } } }
-        ?: rows.firstOrNull()?.let { keyOf(it, 0) }
-    val loaded = movies != null && series != null
+    val target = remember(rows, back) {
+        back?.takeIf { k -> rows.any { row -> row.picks.any { keyOf(row, it) == k } } }
+            ?: rows.firstOrNull()?.let { keyOf(it, it.picks.first()) }
+    }
+    val targetRow = rows.indexOfFirst { target?.startsWith(it.key + ":") == true }.coerceAtLeast(0)
     val col = rememberLazyListState()
-    // The card's row is scrolled to first: a row off screen isn't composed, so its card can't take focus.
-    val targetRow = rows.indexOfFirst { r -> target?.startsWith(r.key + ":") == true }.takeIf { it >= 0 } ?: 0
-    // Rows arrive at different times (Sport On Now last): until a key is pressed, focus follows the target as they do,
-    // so a fresh Home always starts on its top row (user, 18 Dec: it started on whichever row loaded first).
-    // Rows show together once the guide's now-and-next is in (1 s at most: longer felt sluggish, user 18 Dec), and focus is
-    // placed once; a row arriving later slots in without moving it (user's recording, 18 Dec: focus jumped as rows came in).
-    var waited by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { delay(1_000); waited = true }
-    val settled = loaded && (tvSchedule.ready || "sport" in hidden) || waited
-    // A row arriving above after that (it was added off screen, user 18 Dec) brings Home back to its top, until a key is pressed.
     var touched by remember { mutableStateOf(false) }
-    LaunchedEffect(settled, rows.firstOrNull()?.key, targetRow, target) { if (settled && !touched && rows.isNotEmpty()) { col.scrollToItem(targetRow); androidx.compose.runtime.withFrameNanos { }; runCatching { first.requestFocus() } } }
-
+    // Seed focus at most once per opening; refreshes must never steal the remote's focus.
+    var focusedOnce by remember { mutableStateOf(false) }
+    LaunchedEffect(target, targetRow) {
+        if (!focusedOnce && !touched && target != null && rows.isNotEmpty()) {
+            col.scrollToItem(targetRow)
+            androidx.compose.runtime.withFrameNanos { }
+            if (!touched) focusedOnce = runCatching { first.requestFocus() }.isSuccess
+        }
+    }
     val backdrop = LocalGlassBackdrop.current
     val theme = LocalTheme.current
     val colors = theme.colors
-    // TV Friend: a flat page, already moved clear of its side menu.
-    val friend = LocalTheme.current.id == org.imdtv.iptvtv.data.settings.ThemeId.TV_FRIEND
+    val friend = theme.id == org.imdtv.iptvtv.data.settings.ThemeId.TV_FRIEND
     val start = if (friend) 8.dp else 24.dp
     var screen by remember { mutableStateOf(Size.Zero) }
-    Box(Modifier.fillMaxSize().onPreviewKeyEvent { if (it.type == androidx.compose.ui.input.key.KeyEventType.KeyDown) touched = true; false }.onSizeChanged { screen = Size(it.width.toFloat(), it.height.toFloat()) }.then(if (friend) Modifier else Modifier.drawWithCache {
-        val img = backdrop?.sharp ?: backgroundBitmap(colors, this, size, Offset.Zero, size)
-        onDrawBehind { drawImage(img); drawPremiumDetails(theme) }
-    })) {
-        // The guide's preview: faded into the page in Celestial Glass, framed in Liquid Glass.
-        Preview(live, visible = previewingId != null, screen = screen, edge = if (backdrop != null) PreviewEdge.RIM else PreviewEdge.FADE, flatBg = colors.bg.first().takeIf { friend },
+    Box(Modifier.fillMaxSize().onPreviewKeyEvent { if (it.type == androidx.compose.ui.input.key.KeyEventType.KeyDown) touched = true; false }
+        .onSizeChanged { screen = Size(it.width.toFloat(), it.height.toFloat()) }.then(if (friend) Modifier else Modifier.drawWithCache {
+            val img = backdrop?.sharp ?: backgroundBitmap(colors, this, size, Offset.Zero, size)
+            onDrawBehind { drawImage(img); drawPremiumDetails(theme) }
+        })) {
+        Preview(live, visible = previewingId != null, screen = screen, edge = if (backdrop != null) PreviewEdge.RIM else PreviewEdge.FADE,
+            flatBg = colors.bg.first().takeIf { friend },
             modifier = Modifier.align(Alignment.TopEnd).then(if (backdrop != null) Modifier.padding(top = 80.dp, end = 30.dp).size(352.dp, 198.dp) else Modifier.size(530.dp, 300.dp)))
-        Box(Modifier.padding(start = start, top = 22.dp).offset(x = if (friend) (-14).dp else 0.dp)) { nav() } // the clock's own inset, so it lines up with the text below
-        HomeHero(hero, heroCh, progs + tvSchedule.near, now, strip, vod, Modifier.padding(start = start, top = 84.dp).width(if (friend) 456.dp else 520.dp))
-
-        LazyColumn(Modifier.padding(top = 260.dp).fillMaxSize(), col, contentPadding = PaddingValues(bottom = 120.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (settled && rows.isEmpty()) item("empty") {
+        Box(Modifier.padding(start = start, top = 22.dp).offset(x = if (friend) (-14).dp else 0.dp)) { nav() }
+        HomeHero(hero, heroCh, heroCh?.let { onNow(progs, it, now) ?: onNow(tvSchedule.near, it, now) }, now, strip,
+            Modifier.padding(start = start, top = 84.dp).width(if (friend) 456.dp else 520.dp))
+        LazyColumn(Modifier.padding(top = 260.dp).fillMaxSize(), col, contentPadding = PaddingValues(bottom = 120.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (tvSchedule.ready && rows.isEmpty()) item("empty") {
                 Text(stringResource(R.string.q_home_empty), fontSize = 14.sp, color = Color.White, modifier = Modifier.padding(start = start, top = 8.dp, end = 40.dp))
             }
-            if (settled) rows.forEach { r ->
-                item(r.key) {
-                    RowTitle(stringResource(r.title), start, highlight = r.key == "radar")
-                    val size = r.size
-                    val firstCard = (0 until size).firstOrNull { keyOf(r, it) == target } ?: 0
+            rows.forEach { row ->
+                item(row.key) {
+                    Text(stringResource(row.title), fontSize = 15.sp, fontWeight = FontWeight.Medium, color = Color.White, maxLines = 1,
+                        modifier = Modifier.padding(start = start, top = 10.dp))
+                    val firstCard = row.picks.indexOfFirst { keyOf(row, it) == target }.coerceAtLeast(0)
                     LazyRow(state = rememberLazyListState(firstCard), horizontalArrangement = Arrangement.spacedBy(12.dp),
                         contentPadding = PaddingValues(start = start, end = 48.dp, top = 6.dp, bottom = 6.dp)) {
-                        if (r.matches.isNotEmpty()) items(r.matches.size, key = { keyOf(r, it) }) { i ->
-                            val game = r.matches[i]
-                            UpcomingGameCard(game, if (keyOf(r, i) == target) Modifier.focusRequester(first) else Modifier,
-                                onFocused = { hero = game }, onClick = { live.homeKey = keyOf(r, i); onMatch(game) })
-                        } else if (r.posters.isNotEmpty()) items(r.posters.size, key = { r.posters[it].id }) { i ->
-                            val item = r.posters[i]
-                            Poster(item, if (keyOf(r, i) == target) Modifier.focusRequester(first) else Modifier, progress = progressFraction(item, progress), height = 150.dp,
-                                onFocused = { hero = item }, onClick = { live.homeKey = keyOf(r, i); onOpen(item) })
-                        } else items(r.channels.size, key = { keyOf(r, it) }) { i ->
-                            val (ch, p) = r.channels[i]
-                            val pick = r.radar.getOrNull(i)
-                            val timing = if (pick != null && p != null) {
-                                if (p.start <= now) stringResource(R.string.radar_live) + " · " else stringResource(R.string.radar_soon, clockTime(p.start)) + " · "
-                            } else if (r.later && p != null) clockTime(p.start) + " · " else ""
-                            val note = pick?.let { value ->
-                                val reason = stringResource(value.reason.labelRes)
-                                value.topic?.let { stringResource(it.titleRes) + " · " + reason } ?: reason
-                            }
+                        items(row.picks, key = { keyOf(row, it) }) { pick ->
+                            val (ch, p) = pick
+                            val key = keyOf(row, pick)
+                            val timing = if (row.live) "" else clockTime(p.start) + " · "
                             val ctx = androidx.compose.ui.platform.LocalContext.current
-                            ChannelCard(ch, p, now, timing + ch.displayName(strip), logoSource, if (keyOf(r, i) == target) Modifier.focusRequester(first) else Modifier,
-                                note = note, liveSport = r.key == "sport", onFocused = { hero = if ((r.later || pick != null) && p != null) GuideHit(ch, p) else ch }) {
-                                live.homeKey = keyOf(r, i)
+                            ChannelCard(ch, p, now, timing + ch.displayName(strip), logoSource,
+                                if (key == target) Modifier.focusRequester(first) else Modifier,
+                                liveSport = row.live, onFocused = { hero = pick }) {
+                                live.homeKey = key
                                 val at = System.currentTimeMillis()
                                 when {
-                                    (pick != null || r.key == "sport") && p != null && p.stop <= at -> android.widget.Toast.makeText(ctx, R.string.radar_expired, android.widget.Toast.LENGTH_SHORT).show()
-                                    p != null && (r.later || (pick != null && p.start > at)) -> menus.menu = org.imdtv.iptvtv.ui.live.GuideMenu.Programme(ch, p)
+                                    p.stop <= at -> android.widget.Toast.makeText(ctx, R.string.radar_expired, android.widget.Toast.LENGTH_SHORT).show()
+                                    p.start > at -> menus.menu = org.imdtv.iptvtv.ui.live.GuideMenu.Programme(ch, p)
                                     else -> onFullScreen(ch)
                                 }
                             }
@@ -244,47 +189,22 @@ fun HomeScreen(live: LiveViewModel, vod: VodViewModel, sports: org.imdtv.iptvtv.
                     }
                 }
             }
-            if (radarEmpty && settled) item("radar_empty") {
-                RowTitle(stringResource(R.string.home_row_radar), start, highlight = true)
-                Text(stringResource(R.string.radar_empty), fontSize = 13.sp, color = colors.muted, modifier = Modifier.padding(start = start, top = 6.dp, bottom = 10.dp, end = 32.dp))
-            }
-
         }
     }
 }
 
 @Composable
-private fun RowTitle(text: String, start: androidx.compose.ui.unit.Dp, highlight: Boolean = false) =
-    Text(text, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = if (highlight) LocalTheme.current.colors.accent else Color.White, maxLines = 1, modifier = Modifier.padding(start = start, top = 10.dp))
-
-/** The top left: channel, programme, time left and description; or a movie or series' name and plot. As many lines as fit above the rows, then it scrolls. */
-@Composable
-private fun HomeHero(hero: Any?, ch: ChannelEntity?, progs: Map<Long, List<GuideProgramme>>, now: Long, strip: List<String>, vod: VodViewModel, modifier: Modifier) {
-    val details by vod.details.collectAsState()
-    val localized = rememberDanishVodMetadata(vod, hero as? VodItem)
+private fun HomeHero(hero: GuideHit?, ch: ChannelEntity?, programme: GuideProgramme?, now: Long, strip: List<String>, modifier: Modifier) {
     Column(modifier) {
-        when {
-            hero is Game -> {
-                Text(hero.leagueName, fontSize = 14.sp, color = LocalTheme.current.colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                org.imdtv.iptvtv.ui.ScrollingLine(if (hero.race != null) raceTitle(hero) else hero.home.name + " – " + hero.away.name, fontSize = 26.sp, fontWeight = FontWeight.Medium, color = Color.White)
-                Text(dayDate(hero.start) + " · " + clockTime(hero.start), fontSize = 17.sp, color = Color.White, modifier = Modifier.padding(top = 8.dp))
-            }
-            hero is VodItem -> {
-                org.imdtv.iptvtv.ui.ScrollingLine(hero.name, fontSize = 26.sp, fontWeight = FontWeight.Medium, color = Color.White) // user, 21 Dec: a long title scrolls
-                (localized?.overview ?: details[hero.detailKey]?.plot)?.let { org.imdtv.iptvtv.ui.ScrollingText(it, fontSize = 13.sp, lineHeight = 18.sp, color = Color.White.copy(alpha = .85f), maxLines = 7, modifier = Modifier.padding(top = 10.dp)) }
-            }
-            hero is GuideHit -> {
-                Text(clockTime(hero.p.start) + " · " + hero.ch.displayName(strip), fontSize = 14.sp, color = LocalTheme.current.colors.muted, maxLines = 1)
-                Text(hero.p.title, fontSize = 26.sp, fontWeight = FontWeight.Medium, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                hero.p.desc?.let { org.imdtv.iptvtv.ui.ScrollingText(it, fontSize = 13.sp, lineHeight = 18.sp, color = Color.White.copy(alpha = .85f), maxLines = 6, modifier = Modifier.padding(top = 8.dp)) }
-            }
-            ch != null -> {
-                val p = onNow(progs, ch, now)
-                Text(ch.displayName(strip), fontSize = 14.sp, color = LocalTheme.current.colors.muted, maxLines = 1)
-                Text(p?.title ?: ch.displayName(strip), fontSize = 26.sp, fontWeight = FontWeight.Medium, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                p?.let { Text(stringResource(R.string.live_overlay_min_left, ((it.stop - now) / 60_000).toInt().coerceAtLeast(0)), fontSize = 13.sp, color = Color.White.copy(alpha = .8f), modifier = Modifier.padding(top = 4.dp)) }
-                p?.desc?.let { org.imdtv.iptvtv.ui.ScrollingText(it, fontSize = 13.sp, lineHeight = 18.sp, color = Color.White.copy(alpha = .85f), maxLines = 5, modifier = Modifier.padding(top = 8.dp)) }
-            }
+        if (hero != null) {
+            Text(clockTime(hero.p.start) + " · " + hero.ch.displayName(strip), fontSize = 14.sp, color = LocalTheme.current.colors.muted, maxLines = 1)
+            Text(hero.p.title, fontSize = 26.sp, fontWeight = FontWeight.Medium, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            hero.p.desc?.let { org.imdtv.iptvtv.ui.ScrollingText(it, fontSize = 13.sp, lineHeight = 18.sp, color = Color.White.copy(alpha = .85f), maxLines = 6, modifier = Modifier.padding(top = 8.dp)) }
+        } else if (ch != null) {
+            Text(ch.displayName(strip), fontSize = 14.sp, color = LocalTheme.current.colors.muted, maxLines = 1)
+            Text(programme?.title ?: ch.displayName(strip), fontSize = 26.sp, fontWeight = FontWeight.Medium, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            programme?.let { Text(stringResource(R.string.live_overlay_min_left, ((it.stop - now) / 60_000).toInt().coerceAtLeast(0)), fontSize = 13.sp, color = Color.White.copy(alpha = .8f), modifier = Modifier.padding(top = 4.dp)) }
+            programme?.desc?.let { org.imdtv.iptvtv.ui.ScrollingText(it, fontSize = 13.sp, lineHeight = 18.sp, color = Color.White.copy(alpha = .85f), maxLines = 5, modifier = Modifier.padding(top = 8.dp)) }
         }
     }
 }

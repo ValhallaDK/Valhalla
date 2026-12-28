@@ -85,6 +85,7 @@ class MainActivity : ComponentActivity() {
         org.imdtv.iptvtv.ui.namesLocale = resources.configuration.locales[0].let { if (it.language == "en") java.util.Locale.UK else it }
     }
 
+    private val stallMonitor by lazy { org.imdtv.iptvtv.data.support.UiStallMonitor(applicationContext) }
     private val app: AppViewModel by viewModels()
     private val live: LiveViewModel by viewModels()
     private val vod: VodViewModel by viewModels()
@@ -101,6 +102,7 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState == null) AppViewModel.homeCard = intent?.takeIf { it.action == org.imdtv.iptvtv.home.WatchNext.ACTION }?.getStringExtra(org.imdtv.iptvtv.home.WatchNext.EXTRA)
         crashScreen = org.imdtv.iptvtv.data.support.CrashReport.showIfPending(this) { recreate() }
         if (crashScreen) return
+        stallMonitor.start()
         // Phones and tablets (#60): Android 15 draws apps under the status bar, which sat over the top of every screen.
         // Full screen like a video app instead; a swipe from the edge shows the bars for a moment.
         // Never fatal: uncertified boxes that report themselves as phones (Ugoos) stopped opening after 0.8.x (Reddit, #69).
@@ -442,7 +444,7 @@ class MainActivity : ComponentActivity() {
                         Screen.MultiWatch -> MultiWatchHost()
                         is Screen.Player -> Unit // drawn over the screens, below
                         // A theme without a Home page, picked while on it, goes to Live.
-                        Screen.Home -> if (settings.homePage) org.imdtv.iptvtv.ui.home.HomeScreen(live, vod, sportsVm, nav, full, app::open, onMatch = app::openMatch)
+                        Screen.Home -> if (settings.homePage) org.imdtv.iptvtv.ui.home.HomeScreen(live, sportsVm, nav, full)
                             else androidx.compose.runtime.LaunchedEffect(Unit) { selectTab(Tab.LIVE) }
                     } }
                     }
@@ -623,6 +625,7 @@ class MainActivity : ComponentActivity() {
     private var crashScreen = false
 
     override fun onStop() {
+        stallMonitor.stop()
         super.onStop()
         if (crashScreen) return
         // Don't keep streaming (or holding the provider's connection) after the user leaves the app.
@@ -636,6 +639,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         if (crashScreen) return
+        stallMonitor.start()
         // TV boxes keep the app alive for days: check on every return to it, at most once an hour.
         lifecycleScope.launch { (application as IptvApp).container.updater.check() }
         lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) { org.imdtv.iptvtv.data.support.LogCollector.keepRunning(applicationContext) }

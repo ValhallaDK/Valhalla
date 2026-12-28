@@ -661,7 +661,7 @@ class LiveViewModel(app: Application) : AndroidViewModel(app) {
                   catch (e: Exception) { android.util.Log.w("ValhallaHome", "Local schedule unavailable", e); org.imdtv.iptvtv.data.repo.HomeTvSchedule(ready = true) }
             }
         }.flowOn(kotlinx.coroutines.Dispatchers.Default).onStart { emit(org.imdtv.iptvtv.data.repo.HomeTvSchedule()) }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(stopTimeoutMillis = 0, replayExpirationMillis = 0), org.imdtv.iptvtv.data.repo.HomeTvSchedule())
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(stopTimeoutMillis = 5_000, replayExpirationMillis = 0), org.imdtv.iptvtv.data.repo.HomeTvSchedule())
 
     /** Home › Sport On Now: the channels of the active playlist's visible live categories named like "Sport" (as the naijaping fork). */
     // The shared Home schedule now provides both live and upcoming sport. Keep the legacy flow lazy for other callers.
@@ -673,12 +673,11 @@ class LiveViewModel(app: Application) : AndroidViewModel(app) {
             .mapLatest { (list, n) -> guide.programmes(list, n, n + 60_000L) }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
-    /** Home: now and next for its favourites, plus the currently previewed channel, refreshed with the guide. */
+    /** Home only needs the playing channel's current programme; all widget EPG data is shared above. */
     val homeProgrammes: StateFlow<Map<Long, List<GuideProgramme>>> =
-        combine(previewed, favouriteChannels, now, c.db.epgDao().observeGuideVersion()) { r, f, n, _ -> (f + listOfNotNull(r)).distinctBy { it.id } to n }
-            .mapLatest { (list, n) -> guide.programmes(list, n, n + 1)
-                // For Send logs: whether the guide gives Home's cards pictures (user, 18 Dec: none showed).
-                .also { m -> m.values.mapNotNull { l -> l.firstOrNull { it.start <= n && n < it.stop } }.let { on -> android.util.Log.i("Home", "${list.size} channels, ${on.size} on now, ${on.count { it.icon != null }} with a picture") } } }
+        combine(previewed, now, c.db.epgDao().observeGuideVersion()) { ch, n, _ -> ch to n }
+            .mapLatest { (ch, n) -> if (ch == null) emptyMap() else guide.programmes(listOf(ch), n, n + 1) }
+            .flowOn(kotlinx.coroutines.Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
     /** Multi-Watch's channel panel: any rail entry's channels, without touching the guide's own selection. */
