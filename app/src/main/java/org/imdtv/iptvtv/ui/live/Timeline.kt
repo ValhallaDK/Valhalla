@@ -60,11 +60,12 @@ fun okAction(autoplayOnScroll: Boolean, previewingId: Long?, channelId: Long, ok
 
 /** Channel [delta] places from [currentId] in [ids], wrapping at the ends; a channel not in the list zaps to the first. */
 fun zap(ids: List<Long>, currentId: Long, delta: Int): Long? {
-    if (ids.isEmpty()) return null
-    val i = ids.indexOf(currentId)
-    if (i < 0) return ids.first()
-    return ids[Math.floorMod(i + delta, ids.size)]
+    return zapIndex(ids.size, ids.indexOf(currentId), delta)?.let(ids::get)
 }
+
+/** Index-based zap avoids allocating a new list of channel ids on every remote press. */
+internal fun zapIndex(size: Int, index: Int, delta: Int): Int? =
+    if (size <= 0) null else if (index !in 0 until size) 0 else Math.floorMod(index.toLong() + delta, size.toLong()).toInt()
 
 /** Zapping through Recently watched must not record recents: that would reorder the list being zapped and Down would bounce. */
 fun zapRecordsRecent(entry: org.imdtv.iptvtv.data.repo.RailEntry?): Boolean = entry != org.imdtv.iptvtv.data.repo.RailEntry.Recent

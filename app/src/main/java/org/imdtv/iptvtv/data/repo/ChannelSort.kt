@@ -26,7 +26,11 @@ object ChannelSort {
     fun sorted(list: List<ChannelEntity>, by: SortBy, strip: List<String>): List<ChannelEntity> = when (by) {
         SortBy.MANUAL -> list
         SortBy.PLAYLIST -> list.sortedWith(playlistOrder)
-        SortBy.AZ -> list.sortedWith(byName(strip))
+        SortBy.AZ -> {
+            // Compute each cleaned name and collation key once, not at every comparator invocation.
+            val collator = java.text.Collator.getInstance()
+            list.map { it to collator.getCollationKey(it.displayName(strip)) }.sortedBy { it.second }.map { it.first }
+        }
     }
 
     /** Favourites have no stored choice until one is made: Manual once any was moved, else Playlist. */

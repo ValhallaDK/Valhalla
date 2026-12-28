@@ -257,8 +257,11 @@ fun GuideGrid(
                     val moving = move?.ch?.id == ch.id && !move.dropped || merging?.ch?.id == ch.id
                     val hasFocus by remember(ch.id) { androidx.compose.runtime.derivedStateOf { focused.value?.id == ch.id } }
                     val focusTarget by remember(i) { androidx.compose.runtime.derivedStateOf { i == state.focusIndex } }
+                    val name = remember(ch, strip) { ch.displayName(strip) }
+                    val schedule = programmes[ch.id].orEmpty()
+                    val visibleSchedule = remember(schedule, pastOnly, now) { if (pastOnly) schedule.filter { it.start < now } else schedule }
                     GuideRow(
-                        ch, (if (moving && merging == null) "↕ " else if (markPlaying && ch.id == playingId) "▶ " else "") + ch.displayName(strip), programmes[ch.id].orEmpty().let { ps -> if (pastOnly) ps.filter { it.start < now } else ps }, now, at, windowStart, style, isFocused = hasFocus && !state.railOpen && state.heldFocus == null, moving = moving, logos = logos, display = display,
+                        ch, (if (moving && merging == null) "↕ " else if (markPlaying && ch.id == playingId) "▶ " else "") + name, visibleSchedule, now, at, windowStart, style, isFocused = hasFocus && !state.railOpen && state.heldFocus == null, moving = moving, logos = logos, display = display,
                         marked = { p -> (ch.id to p.start) in marks || ch.id in recordingOnChannel && p.start <= now && now < p.stop },
                         modifier = (if (focusTarget) Modifier.focusRequester(state.rowFocus) else Modifier)
                             .onPreviewKeyEvent { e ->
@@ -437,7 +440,7 @@ private fun GuideRow(
         FocusBox(onClick = onClick, onFocused = onFocused, modifier = modifier.width(style.channelCol - if (style.sky) 0.dp else 5.dp).fillMaxHeight()) { focusedBox ->
             val f = focusedBox && !moving
             // No logo for this channel: the name, as with the setting off.
-            val logo = logos?.takeIf { org.imdtv.iptvtv.data.logos.shownLogos(ch, it).isNotEmpty() }
+            val logo = remember(ch, logos) { logos?.takeIf { org.imdtv.iptvtv.data.logos.shownLogos(ch, it).isNotEmpty() } }
             // A logo keeps the dark cell and gets a focus-coloured border: white logos vanished on the light fill (#23).
             val fill = f && logo == null && !style.sky
             Row(

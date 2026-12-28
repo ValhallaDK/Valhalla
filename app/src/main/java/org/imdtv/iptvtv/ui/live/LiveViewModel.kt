@@ -37,6 +37,7 @@ import org.imdtv.iptvtv.data.parental.parentalLocked
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.onStart
@@ -126,6 +127,7 @@ class LiveViewModel(app: Application) : AndroidViewModel(app) {
             .let { org.imdtv.iptvtv.data.repo.providerCategoriesOrdered(it, countryPriority, az) }
             .let { if (auto != null) org.imdtv.iptvtv.data.repo.withAutoGenres(it, auto) else if (genres) org.imdtv.iptvtv.data.repo.withGenres(it) else it }
     }
+        .flowOn(kotlinx.coroutines.Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     val entry = MutableStateFlow<RailEntry?>(null)
@@ -169,6 +171,7 @@ class LiveViewModel(app: Application) : AndroidViewModel(app) {
                 e.key to ChannelSort.sorted(if (hide) list.filterNot { isHeaderChannel(it.name) } else list, by, s)
             }
         }
+        .flowOn(kotlinx.coroutines.Dispatchers.Default) // filtering and sorting a very large category must not block focus/scroll
         .stateIn(viewModelScope, SharingStarted.Eagerly, null to emptyList())
 
     /** For the Sort by menu: how [e] is sorted, following changes. */
@@ -472,8 +475,8 @@ class LiveViewModel(app: Application) : AndroidViewModel(app) {
     private var previewJob: kotlinx.coroutines.Job? = null
 
     /** Parental controls: whether [ch] showing [on] needs the PIN (its category is locked, or [on] is rated at the limit or above). */
-    private suspend fun lockedNow(ch: ChannelEntity, on: GuideProgramme?): Boolean {
-        val s = c.settings.settings.first() // not settings.value: at app start it still holds the defaults (parental off)
+    private suspend fun lockedNow(ch: ChannelEntity, on: GuideProgramme?, currentSettings: AppSettings? = null): Boolean {
+        val s = currentSettings ?: c.settings.settings.first() // not settings.value: at app start it still holds the defaults (parental off)
         if (!s.parentalOn) return false
         return s.parentalLocked(ch.parentalLock || ch.categoryId?.let { c.db.categoryDao().get(it) }?.parentalLock == true, on?.ageRating)
     }
@@ -506,8 +509,9 @@ class LiveViewModel(app: Application) : AndroidViewModel(app) {
         previewedKey = key
         previewJob?.cancel() // a latency check for the channel scrolled past stops here
         previewJob = viewModelScope.launch {
-            val on = if (c.settings.settings.first().parentalOn) onNow(ch) else null
-            val locked = lockedNow(ch, on)
+            val s = c.settings.settings.first()
+            val on = if (s.parentalOn) onNow(ch) else null
+            val locked = lockedNow(ch, on, s)
             val until = on?.stop ?: (System.currentTimeMillis() + 3_600_000L)
             if (!c.parental.allow(locked, "c${ch.id}", until, ask = false)) {
                 // Not unlocked yet: stop first, so the locked channel (still playing after the app reopens on it) isn't seen behind the PIN dialog.
@@ -589,7 +593,7 @@ class LiveViewModel(app: Application) : AndroidViewModel(app) {
     val recentProgrammes: StateFlow<Map<Long, List<GuideProgramme>>> =
         combine(recents, now, c.db.epgDao().observeGuideVersion()) { r, n, _ -> r to n }
             .mapLatest { (r, n) -> guide.programmes(r, n, n + 12 * 3_600_000L) } // now and next
-            .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap()) // not while browsing the guide alone
 
     /** Home: the favourite live channels of the active playlist. */
     val favouriteChannels: StateFlow<List<ChannelEntity>> = providerId.flatMapLatest { railRepo.channels(it, org.imdtv.iptvtv.data.repo.RailEntry.Favourites) }
@@ -669,8 +673,9 @@ class LiveViewModel(app: Application) : AndroidViewModel(app) {
     fun zapBy(delta: Int) {
         if (listing.value.first != entry.value?.key) return // a just-switched category's list hasn't loaded: don't zap in the old one
         val list = channels.value
-        val id = zap(list.map { it.id }, focused.value?.id ?: return, delta) ?: return
-        val ch = list.first { it.id == id }
+        val current = focused.value?.id ?: return
+        val index = zapIndex(list.size, list.indexOfFirst { it.id == current }, delta) ?: return
+        val ch = list[index]
         if (ch.id == focused.value?.id) return // a category of one zaps to itself
         zapTo(ch)
     }

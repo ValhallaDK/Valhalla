@@ -59,6 +59,14 @@ class TimelineTest {
         assertEquals(1L, zap(listOf(1, 2), 9, +1)); assertNull(zap(emptyList(), 1, +1))
     }
 
+    @Test fun zapIndexHandlesLargeListsWithoutAnIdCopy() {
+        assertEquals(46_999, zapIndex(47_000, 0, -1))
+        assertEquals(0, zapIndex(47_000, 46_999, 1))
+        assertEquals(0, zapIndex(47_000, -1, 1))
+        assertEquals(0, zapIndex(1, 0, Int.MAX_VALUE))
+        assertNull(zapIndex(0, 0, 1))
+    }
+
     @Test fun zapInsideRecentsDoesNotReorderThem() {
         assertEquals(false, zapRecordsRecent(org.imdtv.iptvtv.data.repo.RailEntry.Recent))
         assertEquals(true, zapRecordsRecent(org.imdtv.iptvtv.data.repo.RailEntry.Favourites))

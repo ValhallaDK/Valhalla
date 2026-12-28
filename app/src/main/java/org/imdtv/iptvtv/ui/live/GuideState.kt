@@ -78,18 +78,26 @@ internal data class RowMove(val ch: ChannelEntity, val before: List<ChannelEntit
 
 @Composable
 fun rememberGuideState(vm: LiveViewModel, previews: Boolean = true): GuideState {
+    // Initial placement is read once, not observed in the parent guide screen on every D-pad step.
+    val saved = remember(vm) { vm.guidePos?.takeIf { it.channelId == vm.focused.value?.id } }
+    val startRow = remember(vm) {
+        vm.listing.value.takeIf { it.first == vm.entry.value?.key }?.second.orEmpty()
+            .indexOfFirst { it.id == vm.focused.value?.id }.coerceAtLeast(0)
+    }
+    val list = rememberLazyListState(saved?.index ?: startRow, saved?.offset ?: 0)
+    val state = remember(vm) { GuideState(vm, startRow, list, vm.player.player.currentMediaItem != null, previews).also { it.restored = saved != null } }
+    GuideEffects(vm, state, previews)
+    return state
+}
+
+/** Collect changing focus inside an isolated composition scope, not the whole background, preview and guide screen. */
+@Composable
+private fun GuideEffects(vm: LiveViewModel, state: GuideState, previews: Boolean) {
     val entry by vm.entry.collectAsState()
     val channels by vm.channels.collectAsState()
     val focused by vm.focused.collectAsState()
     val autoplay = vm.settings.collectAsState().value.autoplayOnScroll
-    // Back from full screen: restore the exact scroll position, else start on the watched row. Either way the
-    // first frame is already in place instead of showing the top of the list and then jumping.
-    val saved = remember { vm.guidePos?.takeIf { it.channelId == focused?.id } }
-    val startRow = remember { Timeline.rowFor(vm.listing.value.takeIf { it.first == entry?.key }?.second.orEmpty().map { it.id }, focused?.id) }
-    val list = rememberLazyListState(saved?.index ?: startRow, saved?.offset ?: 0)
-    // Coming back from full screen the stream is still playing: show it straight away.
-    val state = remember { GuideState(vm, startRow, list, vm.player.player.currentMediaItem != null, previews).also { it.restored = saved != null } }
-
+    val list = state.list
     LaunchedEffect(channels) {
         if (!state.refocusOnChange) return@LaunchedEffect
         state.refocusOnChange = false
@@ -99,7 +107,7 @@ fun rememberGuideState(vm: LiveViewModel, previews: Boolean = true): GuideState 
     DisposableEffect(Unit) {
         // #137: Back to full screen focuses the playing channel; if the list was scrolled away from it, start on its row instead.
         onDispose {
-            val row = channels.indexOfFirst { it.id == vm.focused.value?.id }
+            val row = vm.channels.value.indexOfFirst { it.id == vm.focused.value?.id }
             vm.guidePos = if (list.layoutInfo.visibleItemsInfo.none { it.index == row }) null
                 else GuidePos(vm.focused.value?.id, list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset)
         }
@@ -109,23 +117,24 @@ fun rememberGuideState(vm: LiveViewModel, previews: Boolean = true): GuideState 
         if (!autoplay || !previews) return@LaunchedEffect
         val ch = focused ?: return@LaunchedEffect
         delay(700)
-        vm.preview(ch, ask = false)
+        // The channel is already playing when returning from full screen: don't resolve/prepare it again.
+        if (vm.previewingId.value != ch.id || !vm.player.player.isPlaying) vm.preview(ch, ask = false)
         state.previewing = true
     }
     // A number typed on the remote: focus that channel's row (once its category's list is showing); the autoplay effect above previews it.
     LaunchedEffect(Unit) {
         vm.jumps.collectLatest { ch ->
-            val ids = vm.listing.first { l -> l.first == vm.entry.value?.key && l.second.any { it.id == ch.id } }.second.map { it.id }
+            val rows = vm.listing.first { l -> l.first == vm.entry.value?.key && l.second.any { it.id == ch.id } }.second
             state.heldFocus = null
-            state.focusIndex = ids.indexOf(ch.id)
+            state.focusIndex = rows.indexOfFirst { it.id == ch.id }
             list.scrollToItem(state.focusIndex)
             state.refocus()
         }
     }
     // Re-entering from full screen recreates this state, so start on the channel being watched, not the top row.
     LaunchedEffect(entry?.key) {
-        val ids = vm.listing.first { it.first == entry?.key }.second.map { it.id } // not the previous entry's list
-        state.focusIndex = Timeline.rowFor(ids, vm.focused.value?.id)
+        val rows = vm.listing.first { it.first == entry?.key }.second // not the previous entry's list
+        state.focusIndex = rows.indexOfFirst { it.id == vm.focused.value?.id }.coerceAtLeast(0)
         if (state.restored) state.restored = false else list.scrollToItem(state.focusIndex)
         state.refocus()
     }
@@ -144,5 +153,4 @@ fun rememberGuideState(vm: LiveViewModel, previews: Boolean = true): GuideState 
             }
         }
     }
-    return state
 }
