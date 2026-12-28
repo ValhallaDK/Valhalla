@@ -44,6 +44,74 @@ internal fun isDanishHomeChannel(row: AutoRow): Boolean {
     return DANISH_UNAMBIGUOUS.containsMatchIn(row.name.trim())
 }
 
+
+/** Channel origin, not the sport's origin or the language of the programme. */
+internal val HOME_SPORT_COUNTRIES = listOf("DK", "GB", "CA", "US")
+private val HOME_COUNTRY_PREFIX = Regex("""^(?:[\[(|]\s*)?([A-Za-z]{2,3})(?:$|[\s:|_\-\])])""")
+private val HOME_COUNTRY_ALIASES = mapOf(
+    "DNK" to "DK", "GBR" to "GB", "CAN" to "CA", "USA" to "US", "UK" to "GB",
+)
+private val HOME_COUNTRY_NAMES: Map<String, String> = buildMap {
+    for (code in Locale.getISOCountries()) {
+        for (locale in listOf(Locale.ENGLISH, Locale.forLanguageTag("da"))) {
+            put(Locale("", code).getDisplayCountry(locale).uppercase(Locale.ROOT), code)
+        }
+    }
+    putAll(mapOf(
+        "DANMARK" to "DK", "DANSK" to "DK", "DANSKE" to "DK", "DANISH" to "DK",
+        "ENGLAND" to "GB", "BRITAIN" to "GB", "GREAT BRITAIN" to "GB", "BRITISH" to "GB", "STORBRITANNIEN" to "GB",
+        "AMERICA" to "US", "AMERICAN" to "US", "AMERIKANSKE" to "US", "CANADIAN" to "CA", "CANADISKE" to "CA",
+        "SVERIGE" to "SE", "SWEDISH" to "SE", "NORSK" to "NO", "NORWEGIAN" to "NO",
+        "DEUTSCHLAND" to "DE", "GERMAN" to "DE", "FRANCE" to "FR", "FRENCH" to "FR",
+    ))
+}
+private val HOME_COUNTRY_NAME_PATTERN = Regex(
+    "^(?:" + HOME_COUNTRY_NAMES.keys.sortedByDescending { it.length }.joinToString("|") { Regex.escape(it) } + ")(?=$|[\\s:|_\\-\\])])"
+)
+private fun homeCountryCode(code: String): String? {
+    val upper = code.uppercase(Locale.ROOT)
+    return HOME_COUNTRY_ALIASES[upper] ?: detectCountry("$upper:")?.takeIf { it.length == 2 }
+}
+
+/** Recognise structured prefixes, flags and familiar country labels; never infer a country from English alone. */
+private fun explicitHomeChannelCountry(text: String): String? {
+    val label = text.trim().trimStart { it.isWhitespace() || it in "[|(" }
+    val cps = label.codePoints().limit(2).toArray()
+    if (cps.size == 2 && cps.all { it in 0x1F1E6..0x1F1FF }) {
+        return cps.map { ('A'.code + it - 0x1F1E6).toChar() }.joinToString("")
+    }
+    detectCountry(text)?.takeIf { it.length == 2 }?.let { return it }
+    HOME_COUNTRY_PREFIX.find(text.trim())?.groupValues?.get(1)?.let { code ->
+        // Bare lower-case words aren't country codes. Explicit separators make lower-case labels safe.
+        val next = label.drop(code.length).trimStart().firstOrNull()
+        if (code == code.uppercase(Locale.ROOT) || next in listOf(':', '|', '_', '-', ']', ')')) {
+            homeCountryCode(code)?.let { return it }
+        }
+    }
+    val upper = label.uppercase(Locale.ROOT)
+    return HOME_COUNTRY_NAME_PATTERN.find(upper)?.value?.let(HOME_COUNTRY_NAMES::get)
+}
+
+internal fun homeSportChannelCountry(row: AutoRow): String? =
+    explicitHomeChannelCountry(row.name)
+        ?: row.country?.let(::homeCountryCode)
+        ?: explicitHomeChannelCountry(row.category.orEmpty())
+        ?: "DK".takeIf { DANISH_UNAMBIGUOUS.containsMatchIn(row.name.trim()) }
+
+/** Keep the EPG query bounded without letting a large Danish/UK group crowd out all NHL channels. */
+internal fun homeSportCandidates(rows: List<AutoRow>, limit: Int = MAX_SPORT_CHANNELS): List<Pair<AutoRow, String>> {
+    val eligible = rows.distinctBy { it.id }.mapNotNull { row ->
+        homeSportChannelCountry(row)?.takeIf { it in HOME_SPORT_COUNTRIES }?.let { row to it }
+    }
+    val base = HOME_SPORT_COUNTRIES.flatMap { country ->
+        eligible.filter { it.second == country }.take(limit / HOME_SPORT_COUNTRIES.size)
+    }
+    val selected = base.mapTo(hashSetOf()) { it.first.id }
+    val extra = eligible.filterNot { it.first.id in selected }.sortedBy { it.second != "DK" }
+        .take((limit - base.size).coerceAtLeast(0))
+    return (base + extra).sortedBy { it.second != "DK" }
+}
+
 internal fun isHomeSportChannel(row: AutoRow): Boolean =
     row.guideGenre == Genre.SPORTS.name || genreOf(row.name) == Genre.SPORTS || genreOf(row.category.orEmpty()) == Genre.SPORTS
 
@@ -61,6 +129,7 @@ internal data class HomeTvSchedule(
     val near: Map<Long, List<GuideProgramme>> = emptyMap(),
     val evening: Map<Long, List<GuideProgramme>> = emptyMap(),
     val ready: Boolean = false,
+    val sportCountryById: Map<Long, String> = emptyMap(),
 )
 
 internal fun homeEveningWindow(now: Long, zone: ZoneId = ZoneId.systemDefault()): Pair<Long, Long> =
@@ -77,13 +146,19 @@ internal class HomeTvScheduleRepository(private val db: AppDatabase) {
         val dkRows = rows.filter(::isDanishHomeChannel)
         val sportsRows = rows.filter(::isHomeSportChannel)
         val danishIds = dkRows.take(MAX_DANISH_CHANNELS).map { it.id }
-        // Prefer Danish sport channels when the pool is large. Include Danish general channels for live sport aired there.
-        val sportIds = sportsRows.sortedBy { !isDanishHomeChannel(it) }.take(MAX_SPORT_CHANNELS).map { it.id }
+        // Filter before querying the EPG, and reserve room for each of the four allowed countries.
+        val sportCandidates = if (options.sport) homeSportCandidates(sportsRows) else emptyList()
+        val sportIds = sportCandidates.map { it.first.id }
+        val sportCountryById = sportCandidates.associate { it.first.id to it.second }.toMutableMap()
+        // Danish general channels can also air live football or hockey; keep only verified Danish ones.
+        val sportDanishIds = if (options.sport) dkRows.take(MAX_DANISH_CHANNELS)
+            .filter { homeSportChannelCountry(it) == "DK" }.map { it.id } else emptyList()
+        sportDanishIds.forEach { sportCountryById[it] = "DK" }
         val wanted = (danishIds + if (options.sport) sportIds else emptyList()).distinct()
         val channels = wanted.chunked(SQL_CHUNK).flatMap { db.channelDao().byIds(it) }
             .filter { !it.hidden && !it.parentalLock && it.mergedInto == null }.associateBy { it.id }
         val danish = danishIds.mapNotNull(channels::get)
-        val sports = if (options.sport) (sportIds + danishIds).distinct().mapNotNull(channels::get) else emptyList()
+        val sports = if (options.sport) (sportIds + sportDanishIds).distinct().mapNotNull(channels::get) else emptyList()
         ensureActive()
         val nearChannels = ((if (options.danish) danish else emptyList()) + sports).distinctBy { it.id }
         // Refresh every 5 min; allow the rolling one-hour UI window to extend five minutes without a new query.
@@ -91,7 +166,8 @@ internal class HomeTvScheduleRepository(private val db: AppDatabase) {
         ensureActive()
         val (from, until) = homeEveningWindow(now)
         val tonight = if (options.evening && until > now) guide.programmes(danish, maxOf(now, from), until) else emptyMap()
-        HomeTvSchedule(danish, sports, sportsRows.mapTo(hashSetOf()) { it.id }, near, tonight, ready = true)
+        HomeTvSchedule(danish, sports, sportsRows.mapTo(hashSetOf()) { it.id }, near, tonight, ready = true,
+            sportCountryById = sportCountryById)
     }
 }
 
@@ -187,18 +263,18 @@ internal fun isHomeLiveSportEvent(p: GuideProgramme, sportChannel: Boolean, play
 /** Only events currently on air, preserving channel order for equal start times and removing quality copies. */
 internal fun homeLiveSport(
     channels: List<ChannelEntity>, programmes: Map<Long, List<GuideProgramme>>, now: Long, sportIds: Set<Long>,
-    playing: List<Game> = emptyList(), permits: (GuideProgramme) -> Boolean = { true },
+    playing: List<Game> = emptyList(), preferChannelIds: Set<Long> = emptySet(), permits: (GuideProgramme) -> Boolean = { true },
 ): List<GuideHit> = channels.distinctBy { it.id }.mapNotNull { ch ->
     programmes[ch.id].orEmpty().filter { p -> p.start <= now && now < p.stop && isRealHomeProgramme(ch, p) &&
         permits(p) && isHomeLiveSportEvent(p, ch.id in sportIds, playing) }.maxByOrNull { it.start }?.let { GuideHit(ch, it) }
-}.sortedByDescending { it.p.start }
+}.sortedWith(compareBy<GuideHit> { it.ch.id !in preferChannelIds }.thenByDescending { it.p.start })
     .distinctBy { norm(it.p.title) to (it.p.start / (5 * MINUTE)) }.take(MAX_CARDS)
 
 /** One real upcoming show per channel; chronological, deduplicated across HD/4K copies. */
 internal fun homeTvStarts(
     channels: List<ChannelEntity>, programmes: Map<Long, List<GuideProgramme>>, from: Long, until: Long,
     sportIds: Set<Long>, onlySport: Boolean = false, excludeSport: Boolean = false,
-    permits: (GuideProgramme) -> Boolean = { true },
+    preferChannelIds: Set<Long> = emptySet(), permits: (GuideProgramme) -> Boolean = { true },
 ): List<GuideHit> =
     channels.distinctBy { it.id }.mapNotNull { ch ->
         programmes[ch.id].orEmpty().filter { p ->
@@ -206,5 +282,5 @@ internal fun homeTvStarts(
                 (!onlySport || isHomeSportProgramme(p, ch.id in sportIds)) &&
                 (!excludeSport || (ch.id !in sportIds && !isHomeSportProgramme(p, false)))
         }.minByOrNull { it.start }?.let { GuideHit(ch, it) }
-    }.sortedBy { it.p.start }
+    }.sortedWith(compareBy<GuideHit> { it.ch.id !in preferChannelIds }.thenBy { it.p.start })
         .distinctBy { norm(it.p.title) to (it.p.start / (5 * MINUTE)) }.take(MAX_CARDS)

@@ -27,6 +27,39 @@ class HomeTvScheduleTest {
         assertFalse(isDanishHomeChannel(row("TV2")))
     }
 
+    @Test fun sportCountryUsesChannelOriginThenCategoryAndNeverJustEnglishLanguage() {
+        assertEquals("DK", homeSportChannelCountry(row("DK: TV3 Sport", country = "SE")))
+        assertEquals("DK", homeSportChannelCountry(row("TV3 Sport", "DANSKE KANALER")))
+        assertEquals("DK", homeSportChannelCountry(row("DR1 HD")))
+        assertEquals("GB", homeSportChannelCountry(row("UK| Sky Sports")))
+        assertEquals("GB", homeSportChannelCountry(row("Sky Sports", "United Kingdom Sports")))
+        assertEquals("CA", homeSportChannelCountry(row("🇨🇦 TSN 1", "UK Sports")))
+        assertEquals("CA", homeSportChannelCountry(row("Sportsnet", country = "CA")))
+        assertEquals("US", homeSportChannelCountry(row("ESPN", "USA SPORTS")))
+        assertEquals("US", homeSportChannelCountry(row("us: ESPN")))
+        assertEquals("SE", homeSportChannelCountry(row("🇸🇪 V Sport", country = "DK")))
+        assertEquals("NO", homeSportChannelCountry(row("NO V Sport", country = "GB")))
+        assertEquals("AU", homeSportChannelCountry(row("Fox Sports", "Australia Sports")))
+        assertEquals("IE", homeSportChannelCountry(row("Premier Sports", country = "IE")))
+        assertEquals(null, homeSportChannelCountry(row("Generic Sport", "English Sports")))
+        assertEquals(null, homeSportChannelCountry(row("TV3 Sport")))
+    }
+
+    @Test fun sportCandidatesReserveRoomForAllAllowedCountriesAndRejectUnknownAndOtherCountries() {
+        val rows = (1L..20L).map { row("DK: Sport $it").copy(id = it) } + listOf(
+            row("UK| Sky Sports").copy(id = 21),
+            row("CA| TSN").copy(id = 22),
+            row("US| ESPN").copy(id = 23),
+            row("SE| V Sport").copy(id = 24),
+            row("Unknown Sport").copy(id = 25),
+        )
+        val selected = homeSportCandidates(rows, limit = 8)
+        assertEquals(8, selected.size)
+        assertEquals(setOf("DK", "GB", "CA", "US"), selected.map { it.second }.toSet())
+        assertEquals(listOf("DK", "DK", "DK", "DK", "DK"), selected.take(5).map { it.second })
+        assertFalse(selected.any { it.first.id == 24L || it.first.id == 25L })
+    }
+
     @Test fun identifiesSportsChannelsFromNamesCategoriesAndEPG() {
         assertTrue(isHomeSportChannel(row("TV3 Sport")))
         assertTrue(isHomeSportChannel(row("Channel 10", "Sports")))

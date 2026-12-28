@@ -67,12 +67,31 @@ class PreferredHomeSportTest {
                 6L to listOf(p("Live: UEFA Europa League", now - 150 * minute), p("NHL", now + 65 * minute)),
                 7L to listOf(p("Live: PFL"), p("Premier League highlights", now + 8 * minute)),
                 8L to listOf(p("Aftenshowet", now + 15 * minute)),
-            ), ready = true)
+            ), ready = true, sportCountryById = channels.associate { it.id to "DK" })
         val rows = homeTvStartRows(feed, AppSettings(), now).associateBy { it.key }
         assertEquals(setOf("Live: NHL", "Direkte SHL: Frölunda - Färjestad", "Live: UEFA Champions League"),
             rows.getValue("sport").picks.map { it.p.title }.toSet())
         assertEquals(listOf("NHL: Oilers - Flames", "UFC Fight Night", "F1: Qualifying", "Premier League"),
             rows.getValue("sport_soon").picks.map { it.p.title })
         assertEquals(listOf("Aftenshowet"), rows.getValue("soon").picks.map { it.p.title })
+    }
+    @Test fun bothSportRowsUseOnlyAllowedCountriesAndPreferDanishCopies() {
+        val channels = (1L..7L).map(::ch)
+        val feed = HomeTvSchedule(
+            sports = channels, sportIds = channels.map { it.id }.toSet(),
+            sportCountryById = mapOf(1L to "US", 2L to "DK", 3L to "GB", 4L to "CA", 5L to "SE", 6L to "AU"),
+            near = mapOf(
+                1L to listOf(p("Live: NHL", now - minute), p("NHL: Oilers - Flames", now + 5 * minute)),
+                2L to listOf(p("Live: NHL", now - 2 * minute), p("NHL: Oilers - Flames", now + 6 * minute)),
+                3L to listOf(p("Live: UEFA Champions League"), p("Premier League", now + minute)),
+                4L to listOf(p("Live: UFC Fight Night"), p("F1: Qualifying", now + 2 * minute)),
+                5L to listOf(p("Live: SHL"), p("HockeyAllsvenskan", now + minute)),
+                6L to listOf(p("Live: UFC 300"), p("UFC 301", now + minute)),
+                7L to listOf(p("Live: Formula 1"), p("Serie A", now + minute)),
+            ), ready = true,
+        )
+        val rows = homeTvStartRows(feed, AppSettings(), now).associateBy { it.key }
+        assertEquals(listOf(2L, 3L, 4L), rows.getValue("sport").picks.map { it.ch.id })
+        assertEquals(listOf(2L, 3L, 4L), rows.getValue("sport_soon").picks.map { it.ch.id })
     }
 }
