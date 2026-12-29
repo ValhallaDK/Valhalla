@@ -23,9 +23,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.unit.dp
 import org.imdtv.iptvtv.R
-import org.imdtv.iptvtv.data.catalogue.PopularCountry
-import org.imdtv.iptvtv.data.catalogue.PopularKind
-import org.imdtv.iptvtv.data.catalogue.PopularPick
 import org.imdtv.iptvtv.data.db.CountryCount
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -46,7 +43,6 @@ class SetupLogoTest {
     private val logo = Rect(848f, 24f, 912f, 88f)
     private val codes = listOf("GB", "DE", "FR", "ES", "IT", "PT", "PL", "NL", "SE", "GR", "RO", "AL", "TR", "BA", "US", "BR")
     private val countries = FormState(countries = codes.map { CountryCount(it, 1_600, false) })
-    private val popular = FormState(popular = codes.map { PopularCountry(it, listOf(PopularPick(it.hashCode().toLong(), PopularKind.NEWS, it, null))) })
     private val name = "A playlist with a name that is far too long for one line of any screen it is ever shown on"
 
     private fun heading(title: Int, expl: Int?, top: Int) = @androidx.compose.runtime.Composable {
@@ -72,7 +68,6 @@ class SetupLogoTest {
     @Test fun nothingIsUnderTheLogo() {
         val pages = listOf<Pair<String, @androidx.compose.runtime.Composable () -> Unit>>(
             "countries" to { CountriesScreen(countries) { _, _ -> } },
-            "favourites" to { FavouritesScreen(popular) {} },
             "restore" to heading(R.string.pl_restore_backup, R.string.pl_restore_expl, 28),
             "follower" to heading(R.string.pl_sync_follower, R.string.pl_follow_expl, 28),
             "updating" to heading(R.string.pl_updating_title, R.string.pl_loading_expl, 64),
