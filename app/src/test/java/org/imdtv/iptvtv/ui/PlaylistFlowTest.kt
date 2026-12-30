@@ -95,7 +95,7 @@ class PlaylistFlowTest {
         back(); press(Key.DirectionRight, 2); focusedOn("Select None"); press(Key.DirectionCenter)
         rule.onNodeWithText("Choose at least one").assertIsDisplayed()
         press(Key.DirectionLeft, 2); focusedOn("Continue"); press(Key.DirectionCenter); assertEquals(0, calls)
-        back(); assertEquals(1, calls); assertEquals(null, done) // as they were
+        back(); assertEquals(0, calls); assertEquals(null, done) // Back cannot skip an empty selection
     }
 
     @Test fun upFromTheChipsReachesContinue() {
@@ -135,7 +135,10 @@ class PlaylistFlowTest {
         rule.onNodeWithText("Sort categories").performClick()
         rule.onNodeWithText("Category 2").assertDoesNotExist()
         rule.onNodeWithText("Category 3").performClick()
-        rule.onNodeWithText("Move to top").performClick()
+        focusedOn("Category 3")
+        press(Key.DirectionLeft)
+        focusedOn("Move to top")
+        press(Key.DirectionCenter)
         rule.onNodeWithText("Save and continue").performClick()
         assertEquals(listOf(3L, 1L, 2L), result!!.map { it.id })
         assertEquals(listOf(2L), result!!.filter { it.hidden }.map { it.id })

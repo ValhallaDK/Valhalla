@@ -33,4 +33,5 @@
     <string name="setup_guide_wait">Efter kategoriopsætning</string>
     <string name="setup_show_hidden_countries">Vis fravalgte lande</string>
     <string name="setup_show_hidden_countries_expl">Vis lande og sprog, som du tidligere har skjult, så du kan tilvælge dem igen.</string>
+    <string name="setup_hide_excluded_countries">Skjul fravalgte lande</string>
 </resources>

@@ -410,13 +410,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     completeSetup(p.id)
                     show { it.copy(busy = false, load = null, result = result, notice = missing) }
                 } else prepareSetup(p, show)
-            } catch (e: Exception) {
+            } catch (e: CancellationException) {
                 withContext(NonCancellable) {
-                    // A cancelled or failed unfinished setup is not allowed to leak into the normal catalogue.
-                    c.providerRepository.remove(p.id)
+                    if (c.db.providerDao().get(p.id)?.setupPending == true) c.providerRepository.remove(p.id)
                 }
+                throw e
+            } catch (e: Exception) {
                 currentCoroutineContext().ensureActive()
-                show { FormState(error = loadError(e)) }
+                if (p.setupPhase == SETUP_IMPORT) {
+                    // A temporary portal failure after a restart must not throw away the user's saved selections.
+                    val categories = org.imdtv.iptvtv.data.repo.setupCategoryOrder(c.db.categoryDao().allKinds(p.id))
+                    val countries = c.db.categoryDao().countryCounts(p.id)
+                    show { it.copy(busy = false, load = null, error = loadError(e), setupNeedsCatalogue = true,
+                        setupCategories = categories, setupCountryCounts = countries) }
+                } else {
+                    withContext(NonCancellable) { c.providerRepository.remove(p.id) }
+                    show { FormState(error = loadError(e)) }
+                }
             }
         }
     }

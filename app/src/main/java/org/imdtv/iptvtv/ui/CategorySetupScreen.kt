@@ -74,16 +74,27 @@ fun CategorySetupScreen(state: FormState, onSave: (List<CategoryEntity>) -> Unit
     var country by remember { mutableStateOf(SetupCountry()) }
     var countryMenu by remember { mutableStateOf(false) }
     var sortMode by remember { mutableStateOf(false) }
+    // Keep excluded countries out of the default refinement view. The country page still lists all of them.
+    val initialCountries = remember(initial) { initial.filterNot { it.hidden }.mapTo(HashSet()) { it.country } }
+    var showExcluded by remember(initial) { mutableStateOf(false) }
     var selected by remember { mutableStateOf(emptySet<Long>()) }
     val colors = LocalTheme.current.colors
     val locale = LocalConfiguration.current.locales[0]
     val other = stringResource(R.string.pl_other)
     val allCountries = stringResource(R.string.setup_all_countries)
     val rows = remember(draft, kind) { draft.filter { it.kind == kind } }
-    val filtered = remember(rows, country, sortMode) { rows.filter { (country.all || it.country == country.code) && (!sortMode || !it.hidden) } }
+    val eligibleRows = remember(rows, draft, initialCountries, showExcluded, sortMode) {
+        if (sortMode) rows.filterNot { it.hidden }
+        else if (showExcluded || initialCountries.isEmpty()) rows
+        else {
+            val included = initialCountries + draft.filterNot { it.hidden }.map { it.country }
+            rows.filter { it.country in included }
+        }
+    }
+    val filtered = remember(eligibleRows, country) { eligibleRows.filter { country.all || it.country == country.code } }
     val scopeIds = remember(filtered) { filtered.mapTo(HashSet()) { it.id } }
-    val countryOptions = remember(rows, locale, sortMode) {
-        rows.filter { !sortMode || !it.hidden }.map { it.country }.distinct().sortedBy { setupCountryName(it, locale, other) }
+    val countryOptions = remember(eligibleRows, locale) {
+        eligibleRows.map { it.country }.distinct().sortedBy { setupCountryName(it, locale, other) }
     }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -125,6 +136,11 @@ fun CategorySetupScreen(state: FormState, onSave: (List<CategoryEntity>) -> Unit
         }
         FlowRow(Modifier.padding(top = 9.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (!sortMode) {
+                if (rows.any { it.country !in initialCountries }) {
+                    PillButton(stringResource(if (showExcluded) R.string.setup_hide_excluded_countries else R.string.setup_show_hidden_countries)) {
+                        showExcluded = !showExcluded; country = SetupCountry()
+                    }
+                }
                 PillButton(stringResource(R.string.setup_show_all)) { draft = setupVisibility(draft, scopeIds, true) }
                 PillButton(stringResource(R.string.setup_hide_all)) { draft = setupVisibility(draft, scopeIds, false) }
                 if (!country.all) PillButton(stringResource(R.string.setup_country_top)) {
