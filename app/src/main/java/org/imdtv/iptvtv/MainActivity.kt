@@ -151,10 +151,11 @@ class MainActivity : ComponentActivity() {
         // while settings and playlists are read. A normal resume or a language change needs no intro.
         opening = org.imdtv.iptvtv.ui.Opening(play = savedInstanceState == null || !org.imdtv.iptvtv.ui.startupReady(app.stack.value))
         setContentAfterLogo(opening, ready = { org.imdtv.iptvtv.ui.startupReady(app.stack.collectAsState().value) }) {
-            val themeId = app.settings.collectAsState().value.theme
-            val themeColour = app.settings.collectAsState().value.themeColour
-            val themeDark = app.settings.collectAsState().value.themeDark
-            val customColours = app.settings.collectAsState().value.customColours
+            val rootSettings by app.settings.collectAsStateWithLifecycle()
+            val themeId = rootSettings.theme
+            val themeColour = rootSettings.themeColour
+            val themeDark = rootSettings.themeDark
+            val customColours = rootSettings.customColours
             val theme = remember(themeId, themeColour, themeDark, customColours) { themeOf(themeId, themeColour, themeDark, org.imdtv.iptvtv.data.settings.CustomColours.parse(customColours)) }
             val density = androidx.compose.ui.platform.LocalDensity.current
             val conf = androidx.compose.ui.platform.LocalConfiguration.current
@@ -169,19 +170,19 @@ class MainActivity : ComponentActivity() {
             CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(fit, 1f),
                 LocalTheme provides theme, LocalGlassBackdrop provides backdrop,
                 org.imdtv.iptvtv.ui.LocalPointerNavigation provides remember { org.imdtv.iptvtv.ui.pointerNavigation(this@MainActivity) },
-                org.imdtv.iptvtv.ui.LocalShowNumbers provides app.settings.collectAsState().value.showChannelNumbers,
-                org.imdtv.iptvtv.ui.LocalRailHoldJump provides app.settings.collectAsState().value.railHoldJump,
-                org.imdtv.iptvtv.ui.LocalShowCategoryCounts provides app.settings.collectAsState().value.showCategoryCounts,
-                org.imdtv.iptvtv.ui.LocalShowNavHints provides app.settings.collectAsState().value.showNavHints,
-                org.imdtv.iptvtv.ui.LocalRailHoldSides provides app.settings.collectAsState().value.let { it.railHoldJump && it.railHoldSides },
-                org.imdtv.iptvtv.ui.LocalLogoScale provides app.settings.collectAsState().value.logoSize.scale,
-                org.imdtv.iptvtv.ui.LocalDescScrollMs provides app.settings.collectAsState().value.descScrollSec * 1000L,
-                org.imdtv.iptvtv.ui.LocalTitleScale provides app.settings.collectAsState().value.titleSize.scale,
-                org.imdtv.iptvtv.ui.LocalVodTitleScale provides app.settings.collectAsState().value.vodTitleSize.scale,
-                org.imdtv.iptvtv.ui.LocalTmdbKey provides app.settings.collectAsState().value.let { s -> s.tmdbKey.takeIf { s.tmdbOn && it.isNotBlank() } }) {
-            val catchUp = app.settings.collectAsState().value.catchUpOn
+                org.imdtv.iptvtv.ui.LocalShowNumbers provides rootSettings.showChannelNumbers,
+                org.imdtv.iptvtv.ui.LocalRailHoldJump provides rootSettings.railHoldJump,
+                org.imdtv.iptvtv.ui.LocalShowCategoryCounts provides rootSettings.showCategoryCounts,
+                org.imdtv.iptvtv.ui.LocalShowNavHints provides rootSettings.showNavHints,
+                org.imdtv.iptvtv.ui.LocalRailHoldSides provides rootSettings.let { it.railHoldJump && it.railHoldSides },
+                org.imdtv.iptvtv.ui.LocalLogoScale provides rootSettings.logoSize.scale,
+                org.imdtv.iptvtv.ui.LocalDescScrollMs provides rootSettings.descScrollSec * 1000L,
+                org.imdtv.iptvtv.ui.LocalTitleScale provides rootSettings.titleSize.scale,
+                org.imdtv.iptvtv.ui.LocalVodTitleScale provides rootSettings.vodTitleSize.scale,
+                org.imdtv.iptvtv.ui.LocalTmdbKey provides rootSettings.let { s -> s.tmdbKey.takeIf { s.tmdbOn && it.isNotBlank() } }) {
+            val catchUp = rootSettings.catchUpOn
             androidx.compose.runtime.SideEffect { org.imdtv.iptvtv.ui.catchUpOn = catchUp }
-            val vodTabs = app.settings.collectAsState().value.vodTabs
+            val vodTabs = rootSettings.vodTabs
             androidx.compose.runtime.SideEffect { org.imdtv.iptvtv.ui.vodTabsOn = vodTabs }
             MaterialTheme(colorScheme = darkColorScheme()) {
             // Celestial Glass and Liquid Glass: every TV Text in Inter (the website's font). Inside MaterialTheme, which
@@ -198,7 +199,7 @@ class MainActivity : ComponentActivity() {
                 var leaving by remember { mutableStateOf<Screen.Player?>(null) }
                 if (lastTop != top) { leaving = (lastTop as? Screen.Player)?.takeIf { it.live && top == Screen.Live }; lastTop = top }
                 LaunchedEffect(leaving) { if (leaving != null) { androidx.compose.runtime.withFrameNanos { }; androidx.compose.runtime.withFrameNanos { }; leaving = null } }
-                val settings by app.settings.collectAsState()
+                val settings = rootSettings
                 // #100: full screen sets the rate and leaves it for the guide's mini player; it goes back on other screens, when playback stops
                 // or the switch is off (leaving Live TV only pauses the player).
                 val idle = app.player.playingUrl.collectAsState().value == null || !settings.matchFrameRate || top != Screen.Live && top !is Screen.Player

@@ -1,6 +1,9 @@
 package org.imdtv.iptvtv.data.search
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import org.imdtv.iptvtv.data.db.EpgLinkEntity
+import org.imdtv.iptvtv.data.db.EpgSourceEntity
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -35,15 +38,18 @@ data class SearchResults(val channels: Section<ChannelEntity>, val movies: Secti
 class SearchRepository(private val db: AppDatabase) {
     /** Bumped by every write that could change results; screens re-run their query on it. */
     val version = kotlinx.coroutines.flow.MutableStateFlow(0L)
+    /** Guide and catalogue publications invalidate channel availability, but not movie/series search. */
+    val guideVersion = kotlinx.coroutines.flow.MutableStateFlow(0L)
 
     /** Writes per table, so a channel write (logo/guide rematch) rebuilds only the channel index. */
     private val writes = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     init {
-        db.invalidationTracker.addObserver(object : InvalidationTracker.Observer(arrayOf("provider", "category", "channel", "movie", "series")) {
+        db.invalidationTracker.addObserver(object : InvalidationTracker.Observer(arrayOf("provider", "category", "channel", "movie", "series", "epg_source", "epg_link")) {
             override fun onInvalidated(tables: Set<String>) {
                 tables.forEach { t -> writes.merge(t, 1L, Long::plus) }
-                version.update { it + 1 }
+                if (tables.any { it in setOf("provider", "category", "channel", "movie", "series") }) version.update { it + 1 }
+                if (tables.any { it in setOf("provider", "category", "channel", "epg_source", "epg_link") }) guideVersion.update { it + 1 }
             }
         })
     }
@@ -57,7 +63,9 @@ class SearchRepository(private val db: AppDatabase) {
     private class Index(val key: String, val entries: List<Entry>)
 
     private val lock = Mutex()
-    private val cache = HashMap<Pair<Long, Kind>, Index>()
+    private val cache = object : LinkedHashMap<Pair<Long, Kind>, Index>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Pair<Long, Kind>, Index>?): Boolean = size > 12
+    }
 
     /** Builds the indexes ahead of the first query (about 4 s for the whole catalogue on a Chromecast). */
     suspend fun warm(providerId: Long, strip: List<String>, kinds: List<Kind> = Kind.entries) =
@@ -85,21 +93,36 @@ class SearchRepository(private val db: AppDatabase) {
     suspend fun guide(providerId: Long, strip: List<String>, query: String, now: Long, cap: Int = 300,
                       /** SportsHub: descriptions count too, and only programmes starting by [startsBy] (and at most a day before). */
                       inDesc: Boolean = false, startsBy: Long = Long.MAX_VALUE / 2,
-                      /** Recording rules: only these channels (channel id, category id). */ keep: (Long, Long?) -> Boolean = { _, _ -> true }): List<GuideHit> = withContext(Dispatchers.Default) {
-        val words = queryWords(query)
-        if (words.isEmpty()) return@withContext emptyList()
+                      /** Recording rules: only these channels (channel id, category id). */ keep: (Long, Long?) -> Boolean = { _, _ -> true }): List<GuideHit> {
+        if (queryWords(query).isEmpty()) return emptyList()
+        return searchGuide(prepareGuideSearch(providerId, strip, keep), query, now, cap, inDesc, startsBy)
+    }
+
+    /** One short-lived snapshot per lookup, reused for all aliases of the same match. */
+    internal data class GuideSearchSnapshot(val byKey: Map<String, EpgLinkEntity>, val sources: Map<Long, EpgSourceEntity>, val slack: Long)
+
+    internal suspend fun prepareGuideSearch(providerId: Long, strip: List<String>,
+        keep: (Long, Long?) -> Boolean = { _, _ -> true }): GuideSearchSnapshot = withContext(Dispatchers.Default) {
         val order = index(providerId, Kind.LIVE, strip).filter { keep(it.id, it.categoryId) }.withIndex().associate { (i, e) -> e.id to i }
         val links = order.keys.chunked(SQL_CHUNK).flatMap { db.epgDao().linksFor(it) }
             .sortedBy { order[it.channelId] }.distinctBy { ProgrammeEntity.key(it.sourceId, it.xmltvId) }
-        if (links.isEmpty()) return@withContext emptyList()
+        if (links.isEmpty()) return@withContext GuideSearchSnapshot(emptyMap(), emptyMap(), 0L)
         val byKey = links.associateBy { ProgrammeEntity.key(it.sourceId, it.xmltvId) }
-        // shortcut: SQLite LIKE folds ASCII case only, so the longest word narrows in SQL and the rest (and non-ASCII case) are checked here.
-        val longest = words.maxBy { it.length }
-        val pattern = "%" + longest.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
         val sources = db.epgDao().sources(providerId).associateBy { it.id }
         // Rows are on the guide's clock until shifted below: widen by the largest offset, so none ending "now" is missed.
         val slack = maxOf(db.channelDao().maxEpgOffset(providerId), sources.values.maxOfOrNull { kotlin.math.abs(it.offsetMinutes) } ?: 0) * 60_000L
-        val rows = byKey.keys.chunked(SQL_CHUNK).flatMap { if (inDesc) db.programmeDao().searchWithDesc(it, now - slack, pattern, cap, startsBy - 86_400_000L - slack, startsBy + slack) else db.programmeDao().search(it, now - slack, pattern, cap) }
+        GuideSearchSnapshot(byKey, sources, slack)
+    }
+
+    internal suspend fun searchGuide(snapshot: GuideSearchSnapshot, query: String, now: Long, cap: Int = 300,
+        inDesc: Boolean = false, startsBy: Long = Long.MAX_VALUE / 2): List<GuideHit> = withContext(Dispatchers.Default) {
+        val words = queryWords(query)
+        val (byKey, sources, slack) = snapshot
+        if (words.isEmpty() || byKey.isEmpty()) return@withContext emptyList()
+        // shortcut: SQLite LIKE folds ASCII case only, so the longest word narrows in SQL and the rest (and non-ASCII case) are checked here.
+        val longest = words.maxBy { it.length }
+        val pattern = "%" + longest.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        val rows = byKey.keys.chunked(SQL_CHUNK).flatMap { ensureActive(); if (inDesc) db.programmeDao().searchWithDesc(it, now - slack, pattern, cap, startsBy - 86_400_000L - slack, startsBy + slack) else db.programmeDao().search(it, now - slack, pattern, cap) }
             .filter { matchesAll(foldForSearch(if (inDesc) it.title + " " + it.desc.orEmpty() else it.title), words) }
         val channels = rows.mapNotNull { byKey[it.epgChannelKey]?.channelId }.distinct().chunked(SQL_CHUNK).flatMap { db.channelDao().byIds(it) }.associateBy { it.id }
         rows.mapNotNull { r ->

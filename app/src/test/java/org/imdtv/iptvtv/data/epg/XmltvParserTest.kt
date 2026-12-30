@@ -12,6 +12,23 @@ class XmltvParserTest {
     private fun ms(iso: String) = Instant.parse(iso).toEpochMilli()
 
     @Test
+    fun rejectsHiddenProgrammesBeforeDecodingTimestamps() {
+        val programmes = mutableListOf<XProgramme>()
+        val timed = mutableListOf<String>()
+        val channels = mutableListOf<XChannel>()
+        val xml = """<tv><channel id="hidden"><display-name>Hidden</display-name></channel>
+            <channel id="shown"><display-name>Shown</display-name></channel>
+            <programme channel="hidden" start="garbage"><title>Hidden</title></programme>
+            <programme channel="shown" start="20261108180000 +0000" stop="20261108190000 +0000"><title>Shown</title></programme></tv>"""
+        val skipped = XmltvParser().parseSelected(xml.byteInputStream(), channels::add, programmes::add,
+            acceptChannel = { it == "shown" }, acceptProgramme = { id, _, _ -> timed += id; true })
+        assertEquals(0, skipped)
+        assertEquals(listOf("hidden", "shown"), channels.map { it.id })
+        assertEquals(listOf("shown"), timed)
+        assertEquals(listOf("Shown"), programmes.map { it.title })
+    }
+
+    @Test
     fun parsesChannelsAndProgrammes() {
         val channels = mutableListOf<XChannel>()
         val programmes = mutableListOf<XProgramme>()

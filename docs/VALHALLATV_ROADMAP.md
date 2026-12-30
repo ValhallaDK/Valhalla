@@ -75,3 +75,11 @@ The mock-ups use fictitious Danish channels and programmes; they are illustrativ
 - Build and run existing automated tests plus new identity, theme, recording, and failure-path tests.
 - Test on a real Android TV / Google TV device and Fire TV where practical: D-pad/focus, playlists, live EPG, catch-up/timeshift, subtitles/audio, VOD, media servers, sports/multiview, scheduling, backup/restore/sync, recordings and settings.
 - Verify side-by-side installation, independent update path, and stable dedicated signing. Sign and publish only a verified ValhallaTV APK and its corresponding source.
+
+## Stability milestone — Chromecast 4K / large playlists
+
+- Channel selection and guide configuration fingerprinted, including changed names and tvg-IDs; independent full and selection-only refresh queues use the same heavy-work lock.
+- XMLTV skips non-selected programme bodies before timestamp decoding; all channel identities remain available for manual mapping. Cancellation interrupts stalled HTTP headers and bodies.
+- Shared guide invalidation, bounded search caches and reusable per-match EPG search snapshots. Scores poll independently of channel availability, and obsolete preview searches are cancelled.
+- Lifecycle-aware guide/home/sports collection; disabled home schedules do not query channel rows, and transient feed errors keep the last displayed data.
+- Regression checks: scope fingerprint, explicit refresh separation, early XMLTV rejection, network cancellation. CI runs unit tests before packaging; actual-device measurements of cold start, D-pad scroll, Live entry, playback during guide refresh and sports rows are required before release. No claim of measured speedup yet.

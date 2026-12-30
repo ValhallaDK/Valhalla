@@ -94,15 +94,17 @@ class EpgRefreshWorker(context: Context, params: WorkerParameters) : CoroutineWo
             }
             // The scope persists across app restarts. A recent guide for yesterday's selected countries
             // must not prevent a refresh when the user enables another category.
-            val visibleIds = c.db.channelDao().shownIdsForGuide(p.id)
-            val manualLinks = c.db.epgDao().links(p.id).filter { it.manual }
+            val visible = c.db.channelDao().shownIdentitiesForGuide(p.id)
+            val manualLinks = c.db.epgDao().manualLinks(p.id)
             val picked = manualLinks.flatMap { listOfNotNull(it.sourceId, it.fillSourceId) }.toHashSet()
             val codes = if (GuideKind.OPEN_SOURCE in mode) c.epgShare.selectedCodes(p.id) else emptySet()
-            val scope = scopeFingerprint(visibleIds, codes, manualLinks.map { "${it.channelId}:${it.sourceId}:${it.xmltvId}:${it.fillSourceId}:${it.fillXmltvId}" })
+            val scope = selectionFingerprint(visible, codes, manualLinks,
+                listOf(days.first.toString(), days.second.toString(), settings.catchUpOn.toString(),
+                    mode.joinToString(","), settings.guidesOff.sorted().joinToString("\u001f")))
             val scopeKey = p.id.toString()
             val changed = scopes.getString(scopeKey, null) != scope
             if (scopeOnly && !changed) continue
-            if (visibleIds.isEmpty() && picked.isEmpty()) {
+            if (visible.isEmpty() && picked.isEmpty()) {
                 // Initial import or everything hidden: no full-provider download and no matching.
                 // Keep the old cache until another scope is requested.
                 if (changed) c.db.epgDao().deleteAutoLinks(p.id)
@@ -122,6 +124,7 @@ class EpgRefreshWorker(context: Context, params: WorkerParameters) : CoroutineWo
                 runCatching { c.epgShare.sync(p.id, codes) }.onFailure { e ->
                     if (e is CancellationException) throw e
                     scopeSynced = false
+                    failed++
                     Log.w(EpgImporter.TAG, "epgshare01 list failed", e)
                 }
             }
@@ -141,7 +144,7 @@ class EpgRefreshWorker(context: Context, params: WorkerParameters) : CoroutineWo
                     sameDays && automatic && recentlyImported(s.lastFetched, started))
             })
             val wantedForRun = if (todo.isEmpty()) null else kotlinx.coroutines.withContext(org.imdtv.iptvtv.data.epg.GuideWork) {
-                c.epgMatcher.wanted(p.id)
+                c.epgMatcher.wanted(p.id, visible, manualLinks)
             }
             for ((i, s) in todo.withIndex()) {
                 val name = s.name ?: android.net.Uri.parse(s.url).host ?: ""
@@ -198,7 +201,7 @@ class EpgRefreshWorker(context: Context, params: WorkerParameters) : CoroutineWo
 
         /** The running refresh's stage (#162); null when none runs or it hasn't said yet. */
         fun progress(context: Context): kotlinx.coroutines.flow.Flow<GuideProgress?> =
-            WorkManager.getInstance(context).getWorkInfosFlow(androidx.work.WorkQuery.fromUniqueWorkNames(listOf(NOW, "epg-refresh", NAME_OVERDUE)))
+            WorkManager.getInstance(context).getWorkInfosFlow(androidx.work.WorkQuery.fromUniqueWorkNames(listOf(NOW, SCOPE_NOW, "epg-refresh", NAME_OVERDUE)))
                 .map { infos -> infos.firstOrNull { it.state == WorkInfo.State.RUNNING }?.progress?.let(::progressOf) }
                 .distinctUntilChanged()
 
@@ -231,8 +234,22 @@ class EpgRefreshWorker(context: Context, params: WorkerParameters) : CoroutineWo
         /** Stable, compact signature; no channel names, URLs or guide data in preferences. */
         internal fun scopeFingerprint(ids: List<Long>, codes: Set<String>, manual: List<String>): String =
             java.security.MessageDigest.getInstance("SHA-256").digest(
-                (ids.sorted().joinToString(",") + "|" + codes.sorted().joinToString(",") + "|" + manual.sorted().joinToString("\n")).toByteArray()
+                (ids.sorted().joinToString(",") + "|" + codes.sorted().joinToString(",") + "|" + manual.sorted().joinToString("") { "${it.length}:$it" }).toByteArray()
             ).joinToString("") { "%02x".format(it) }
+
+        /** Include identity and guide configuration, not just row IDs: providers can rename/reassign a channel in place.
+         * Only the digest is stored; the exact snapshot is also passed to the importer.
+         */
+        internal fun selectionFingerprint(
+            shown: List<org.imdtv.iptvtv.data.db.GuideChannelIdentity>, codes: Set<String>,
+            manual: List<org.imdtv.iptvtv.data.db.EpgLinkEntity>, config: List<String>,
+        ): String {
+            fun encoded(parts: List<String?>) = parts.joinToString("") { it?.let { v -> "${v.length}:$v" } ?: "-:" }
+            return scopeFingerprint(shown.map { it.id }, codes,
+                shown.map { "c" + encoded(listOf(it.id.toString(), it.name, it.tvgId)) } +
+                    manual.map { "m" + encoded(listOf(it.channelId.toString(), it.sourceId.toString(), it.xmltvId, it.fillSourceId?.toString(), it.fillXmltvId)) } +
+                    listOf("s" + encoded(config)))
+        }
 
         // Country/group toggles often come in bursts. Refresh once when selection settles;
         // never interrupt an active guide download. Only changed scopes will download.
@@ -258,12 +275,12 @@ class EpgRefreshWorker(context: Context, params: WorkerParameters) : CoroutineWo
          */
         fun runOverdue(context: Context) {
             val wm = WorkManager.getInstance(context)
-            val infos = wm.getWorkInfos(androidx.work.WorkQuery.fromUniqueWorkNames(listOf(NOW, NAME_OVERDUE, "epg-refresh")))
+            val infos = wm.getWorkInfos(androidx.work.WorkQuery.fromUniqueWorkNames(listOf(NOW, SCOPE_NOW, NAME_OVERDUE, "epg-refresh")))
             infos.addListener({
                 val all = runCatching { infos.get() }.getOrDefault(emptyList())
                 // A fresh update already running/queued will fetch those guides. A failed retry waiting hours must not block overdue work.
-                if (all.any { (NOW in it.tags && it.state == WorkInfo.State.ENQUEUED && it.runAttemptCount == 0) || it.state == WorkInfo.State.RUNNING }) return@addListener
-                val states = all.filter { it.periodicityInfo == null && NOW !in it.tags }.map { it.state }
+                if (all.any { ((NOW in it.tags || SCOPE_NOW in it.tags) && it.state == WorkInfo.State.ENQUEUED && it.runAttemptCount == 0) || it.state == WorkInfo.State.RUNNING }) return@addListener
+                val states = all.filter { it.periodicityInfo == null && NOW !in it.tags && SCOPE_NOW !in it.tags }.map { it.state }
                 wm.enqueueUniqueWork(NAME_OVERDUE, overduePolicy(states), OneTimeWorkRequestBuilder<EpgRefreshWorker>()
                     .setInitialDelay(15, TimeUnit.SECONDS).setInputData(workDataOf(OVERDUE to true)).build())
             }, Runnable::run)
@@ -275,7 +292,7 @@ class EpgRefreshWorker(context: Context, params: WorkerParameters) : CoroutineWo
         // The IPTV endpoint itself decides whether it is reachable. Some TV boxes have a working local/provider
         // network but Android does not report usable internet. Foreground-triggered work must still attempt the feed.
         internal fun immediateRequest(automatic: Boolean = false, scopeOnly: Boolean = false) = OneTimeWorkRequestBuilder<EpgRefreshWorker>()
-            .addTag(NOW).setInputData(workDataOf(AUTOMATIC to automatic, SCOPE_ONLY to scopeOnly))
+            .addTag(if (scopeOnly) SCOPE_NOW else NOW).setInputData(workDataOf(AUTOMATIC to automatic, SCOPE_ONLY to scopeOnly))
             .apply { if (automatic) setInitialDelay(10, TimeUnit.SECONDS) }.build()
 
         /** UPDATE keeps the period's timing but applies a changed interval. */
@@ -289,11 +306,11 @@ class EpgRefreshWorker(context: Context, params: WorkerParameters) : CoroutineWo
 
         /** True while a refresh runs (or waits for the network after Update now). */
         fun updating(context: Context): kotlinx.coroutines.flow.Flow<Boolean> =
-            WorkManager.getInstance(context).getWorkInfosFlow(androidx.work.WorkQuery.fromUniqueWorkNames(listOf(NOW, "epg-refresh", NAME_OVERDUE)))
+            WorkManager.getInstance(context).getWorkInfosFlow(androidx.work.WorkQuery.fromUniqueWorkNames(listOf(NOW, SCOPE_NOW, "epg-refresh", NAME_OVERDUE)))
                 // The periodic job is ENQUEUED between runs, so only a one-off counts while it waits; a failed one waiting for its
                 // retry (up to hours away) isn't updating: see [waiting].
                 .map { infos -> infos.any { it.state == WorkInfo.State.RUNNING ||
-                    (it.state == WorkInfo.State.ENQUEUED && it.periodicityInfo == null && it.runAttemptCount == 0 && NOW in it.tags) } }
+                    (it.state == WorkInfo.State.ENQUEUED && it.periodicityInfo == null && it.runAttemptCount == 0 && (NOW in it.tags || SCOPE_NOW in it.tags)) } }
 
         /**
          * Why a one-off refresh isn't running: null = it is, or there's none; [WAITING_FOR_NETWORK] = its first try has waited
@@ -302,7 +319,7 @@ class EpgRefreshWorker(context: Context, params: WorkerParameters) : CoroutineWo
          */
         @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
         fun waiting(context: Context): kotlinx.coroutines.flow.Flow<Long?> =
-            WorkManager.getInstance(context).getWorkInfosFlow(androidx.work.WorkQuery.fromUniqueWorkNames(listOf(NOW, "epg-refresh")))
+            WorkManager.getInstance(context).getWorkInfosFlow(androidx.work.WorkQuery.fromUniqueWorkNames(listOf(NOW, SCOPE_NOW, "epg-refresh")))
                 .map { infos ->
                     if (infos.any { it.state == WorkInfo.State.RUNNING }) null
                     else infos.firstOrNull { it.state == WorkInfo.State.ENQUEUED && it.periodicityInfo == null }
@@ -320,7 +337,10 @@ class EpgRefreshWorker(context: Context, params: WorkerParameters) : CoroutineWo
          */
         fun runNow(context: Context, automatic: Boolean = false, backlogOnly: Boolean = false, scopeOnly: Boolean = false) {
             val wm = WorkManager.getInstance(context)
-            val infos = wm.getWorkInfosForUniqueWork(NOW)
+            // A queued scope-only job must never swallow the user's explicit full refresh.
+            // Both names use HeavyDataWork, so downloads still cannot run concurrently.
+            val name = if (scopeOnly) SCOPE_NOW else NOW
+            val infos = wm.getWorkInfosForUniqueWork(name)
             infos.addListener({
                 val all = runCatching { infos.get() }.getOrDefault(emptyList())
                 val states = all.map { it.state }
@@ -329,12 +349,13 @@ class EpgRefreshWorker(context: Context, params: WorkerParameters) : CoroutineWo
                 // Replace a legacy queued request that still waits on Android's network classification; leave active work alone.
                 val legacyQueued = all.any { it.state == WorkInfo.State.ENQUEUED && it.constraints.requiredNetworkType != NetworkType.NOT_REQUIRED } && WorkInfo.State.RUNNING !in states
                 (if (legacyQueued || !automatic && retrying && WorkInfo.State.RUNNING !in states) ExistingWorkPolicy.REPLACE else policy(states, automatic, backlogOnly))?.let {
-                    wm.enqueueUniqueWork(NOW, it, immediateRequest(automatic, scopeOnly))
+                    wm.enqueueUniqueWork(name, it, immediateRequest(automatic, scopeOnly))
                 }
             }, Runnable::run)
         }
 
         private const val NOW = "epg-refresh-now"
+        private const val SCOPE_NOW = "epg-refresh-scope"
 
         /**
          * A run still waiting reads the settings when it starts, so it already includes the latest change: appending one

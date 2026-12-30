@@ -22,7 +22,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -104,13 +104,13 @@ internal fun progressOf(p: GuideProgramme, now: Long): Float = if (p.stop <= p.s
 @Composable
 fun HomeScreen(live: LiveViewModel, sports: org.imdtv.iptvtv.ui.sports.SportsViewModel, nav: @Composable () -> Unit,
                onFullScreen: (ChannelEntity) -> Unit) {
-    val settings by live.settings.collectAsState()
-    val tvSchedule by live.homeTvSchedule.collectAsState()
-    val progs by live.homeProgrammes.collectAsState()
-    val now by live.now.collectAsState()
-    val strip by live.strip.collectAsState()
-    val logoSource by live.logoSource.collectAsState()
-    val previewingId by live.previewingId.collectAsState()
+    val settings by live.settings.collectAsStateWithLifecycle()
+    val tvSchedule by live.homeTvSchedule.collectAsStateWithLifecycle()
+    val progs by live.homeProgrammes.collectAsStateWithLifecycle()
+    val now by live.now.collectAsStateWithLifecycle()
+    val strip by live.strip.collectAsStateWithLifecycle()
+    val logoSource by live.logoSource.collectAsStateWithLifecycle()
+    val previewingId by live.previewingId.collectAsStateWithLifecycle()
     val rows = homeTvWidgets(tvSchedule, settings, sports, now)
     val menus = remember(live) { org.imdtv.iptvtv.ui.live.GuideState(live, 0, androidx.compose.foundation.lazy.LazyListState(), false, previews = false) }
     org.imdtv.iptvtv.ui.live.GuideMenus(live, menus)

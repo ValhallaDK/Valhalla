@@ -33,6 +33,7 @@ private class EpgTransientHttpError(code: Int) : IOException("EPG request failed
 suspend fun <T> retryNetwork(what: String, waits: List<Long> = listOf(2_000L, 5_000L), block: suspend () -> T): T {
     for (wait in waits) {
         try { return block() } catch (e: IOException) {
+            currentCoroutineContext().ensureActive()
             if (e !is EpgTransientHttpError && e !is java.net.UnknownHostException && e !is java.net.SocketException && e !is java.net.SocketTimeoutException && e !is javax.net.ssl.SSLException) throw e
             Log.w(EpgImporter.TAG, "$what: ${e.javaClass.simpleName}, retrying in ${wait / 1000} s")
             kotlinx.coroutines.delay(wait)
@@ -88,7 +89,7 @@ class EpgImporter(
                 retryNetwork(logUrl(source.url), waits) {
                     context.ensureActive()
                     onDownloading(0L)
-                    client.newCall(request).execute().use { resp ->
+                    client.newCall(request).withCancellableResponse { resp ->
                         if (resp.code in listOf(408, 500, 502, 503, 504)) throw EpgTransientHttpError(resp.code)
                         if (!resp.isSuccessful) throw IOException("EPG request failed: HTTP ${resp.code} ${resp.message}")
                         // For Send logs (#76): an old guide, from the provider or a cache on the way?
@@ -174,7 +175,7 @@ class EpgImporter(
             if (directory != null) Log.i(TAG, "${logUrl(source.url)}: keeping programmes for ${keep?.size ?: directory.size} of ${directory.distinctBy { it.xmltvId }.size} channels")
             val genres = HashMap<String, IntArray>() // per channel, its programmes by Genre
             val known = HashMap<List<String>, org.imdtv.iptvtv.data.repo.Genre?>() // a guide repeats a few hundred sets of categories
-            val skipped = parser.parse(
+            val skipped = parser.parseSelected(
                 body,
                 onChannel = channel@{ c ->
                     checkActive()
@@ -187,7 +188,9 @@ class EpgImporter(
                         channels += EpgChannelEntity(source.id, c.id, n, simpleNormalise(n), c.icon)
                     }
                 },
-                // Filter before decoding the programme body. Unused programmes still count towards the feed's end time.
+                // The first pass has the complete channel directory, even for interleaved feeds.
+                // Reject hidden channels before parsing dates or allocating programme metadata.
+                acceptChannel = { channel -> checkActive(); directory == null || keep?.contains(channel) != false },
                 acceptProgramme = { channel, start, stop ->
                     checkActive()
                     if (stop > latest) latest = stop
@@ -220,7 +223,7 @@ class EpgImporter(
             }
             dropOtherGens(source.id, gen, checkActive)
             Log.i(TAG, "Imported ${logUrl(source.url)}: $stored programmes, $skipped skipped in ${System.currentTimeMillis() - started} ms, " +
-                "guide runs to ${if (latest == 0L) "-" else java.time.Instant.ofEpochMilli(latest)}")
+                "selected guide runs to ${if (latest == 0L) "-" else java.time.Instant.ofEpochMilli(latest)}")
             stored
         }
 

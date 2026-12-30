@@ -80,4 +80,16 @@ class EpgRefreshWorkerTest {
         assertFalse(a == sig(listOf(1L, 3L), setOf("DK", "US"), listOf("1:2:manual")))
     }
 
+
+    @Test fun selectionFingerprintTracksIdentityAndRetention() {
+        val a = org.imdtv.iptvtv.data.db.GuideChannelIdentity(1L, "DR1", "dr1.dk")
+        val b = org.imdtv.iptvtv.data.db.GuideChannelIdentity(2L, "TV2", "tv2.dk")
+        fun fp(rows: List<org.imdtv.iptvtv.data.db.GuideChannelIdentity>, days: String = "7") =
+            EpgRefreshWorker.selectionFingerprint(rows, setOf("DK"), emptyList(), listOf(days))
+        val original = fp(listOf(a, b))
+        assertEquals(original, fp(listOf(b, a)))
+        assertFalse(original == fp(listOf(a.copy(tvgId = "new.dk"), b)))
+        assertFalse(original == fp(listOf(a.copy(name = "DR 1 HD"), b)))
+        assertFalse(original == fp(listOf(a,b), "3"))
+    }
 }

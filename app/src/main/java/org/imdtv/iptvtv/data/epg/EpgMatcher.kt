@@ -10,6 +10,7 @@ import org.imdtv.iptvtv.data.db.ProgrammeEntity
 import org.imdtv.iptvtv.data.db.ChannelEntity
 import org.imdtv.iptvtv.data.db.EpgLinkEntity
 import org.imdtv.iptvtv.data.db.EpgSourceEntity
+import org.imdtv.iptvtv.data.db.GuideChannelIdentity
 
 /** [matched] includes [borrowed]. */
 data class MatchResult(val matched: Int, val unmatched: Int, val borrowed: Int = 0)
@@ -184,10 +185,13 @@ class EpgMatcher(
      * (user, 18 Dec: a 64 MB guide took 3 min to import, for channels never shown).
      * shortcut: a channel shown again later (category unhidden) gets its guide at the next update or Update now.
      */
-    suspend fun wanted(providerId: Long): (List<Pair<String, String>>) -> Set<String> {
+    suspend fun wanted(providerId: Long): (List<Pair<String, String>>) -> Set<String> =
+        wanted(providerId, db.channelDao().shownIdentitiesForGuide(providerId), db.epgDao().manualLinks(providerId))
+
+    /** Reuse the exact selection captured by the worker, so an input change during a download cannot publish the wrong scope. */
+    suspend fun wanted(providerId: Long, shown: List<GuideChannelIdentity>, manual: List<EpgLinkEntity>): (List<Pair<String, String>>) -> Set<String> {
         val normaliser = NameNormaliser(db.ruleDao().nameRules(providerId))
-        val shown = db.channelDao().shownForGuide(providerId)
-        val manualIds = db.epgDao().links(providerId).filter { it.manual }.mapTo(HashSet()) { it.xmltvId }
+        val manualIds = manual.flatMap { listOfNotNull(it.xmltvId, it.fillXmltvId) }.filter { it.isNotBlank() }.toHashSet()
         if (shown.isEmpty()) return { rows -> rows.mapNotNullTo(HashSet()) { it.first.takeIf(manualIds::contains) } }
         // Also the names their guides have for them, as [rematch] looks pictures up by those too.
         val keys = (shown.map { it.name } + db.epgDao().linkedGuideNames(providerId)).distinct().map { NameKeys(it, normaliser) }

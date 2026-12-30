@@ -47,7 +47,10 @@ internal fun homeTvStartRows(feed: HomeTvSchedule, settings: AppSettings, now: L
 internal fun homeTvWidgets(feed: HomeTvSchedule, settings: AppSettings, sports: SportsViewModel, now: Long): List<HomeTvStartRow> {
     val useScores = ("sport" !in settings.homeHidden || "sport_soon" !in settings.homeHidden) && settings.sportsTab
     val games by produceState(emptyList<Game>(), useScores, now / 300_000L) {
-        value = if (useScores) withContext(Dispatchers.IO) { sports.savedHomeSportGames(now) } else emptyList()
+        if (!useScores) value = emptyList() else try {
+            value = withContext(Dispatchers.IO) { sports.savedHomeSportGames(now) }
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+          catch (e: Exception) { android.util.Log.w("ValhallaHome", "Saved match scores unavailable", e) }
     }
     // Filtering many EPG titles/descriptions (including regex and team matching) must not run
     // inside composition. Retain the last small result during a same-playlist refresh.

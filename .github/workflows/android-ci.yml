@@ -32,21 +32,6 @@ jobs:
           test -x "$sdk/build-tools/35.0.0/aapt2"
           echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
-      - name: Assemble debug APK
-        run: ./gradlew --no-daemon :app:assembleDebug
-      - name: Verify and name test APK
-        run: |
-          apk=app/build/outputs/apk/debug/app-debug.apk
-          test -s "$apk"
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/apk-info.txt"
-          grep -F "package: name='dk.valhallatv.app'" "$RUNNER_TEMP/apk-info.txt"
-          cp "$apk" "$RUNNER_TEMP/valhallatv-debug.apk"
-      - name: Save debug APK for device testing
-        uses: actions/upload-artifact@v4
-        with:
-          name: ValhallaTV-debug
-          path: ${{ runner.temp }}/valhallatv-debug.apk
-          if-no-files-found: error
       - name: Unit tests (retry only transient dependency download failures)
         shell: bash
         run: |
@@ -84,3 +69,18 @@ jobs:
             app/build/test-results/testDebugUnitTest/TEST-*.xml
             ${{ runner.temp }}/unit-tests-*.log
           if-no-files-found: ignore
+      - name: Assemble debug APK
+        run: ./gradlew --no-daemon :app:assembleDebug
+      - name: Verify and name test APK
+        run: |
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          test -s "$apk"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/apk-info.txt"
+          grep -F "package: name='dk.valhallatv.app'" "$RUNNER_TEMP/apk-info.txt"
+          cp "$apk" "$RUNNER_TEMP/valhallatv-debug.apk"
+      - name: Save debug APK for device testing
+        uses: actions/upload-artifact@v4
+        with:
+          name: ValhallaTV-debug
+          path: ${{ runner.temp }}/valhallatv-debug.apk
+          if-no-files-found: error

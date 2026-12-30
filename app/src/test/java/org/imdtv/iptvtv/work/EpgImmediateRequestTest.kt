@@ -12,4 +12,12 @@ class EpgImmediateRequestTest {
     fun foregroundGuideRefreshDoesNotDependOnAndroidNetworkClassification() {
         assertEquals(NetworkType.NOT_REQUIRED, EpgRefreshWorker.immediateRequest().workSpec.constraints.requiredNetworkType)
     }
+
+    @Test fun scopedAndFullRequestsHaveDistinctTags() {
+        val scope = EpgRefreshWorker.immediateRequest(scopeOnly = true)
+        val full = EpgRefreshWorker.immediateRequest()
+        org.junit.Assert.assertTrue("epg-refresh-scope" in scope.tags)
+        org.junit.Assert.assertFalse("epg-refresh-now" in scope.tags)
+        org.junit.Assert.assertTrue("epg-refresh-now" in full.tags)
+    }
 }

@@ -40,7 +40,10 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -232,8 +235,8 @@ internal fun GameCard(g: Game, favTeams: Set<String>, modifier: Modifier = Modif
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 fun SportsScreen(vm: SportsViewModel, live: LiveViewModel, nav: @Composable () -> Unit, onFull: (ChannelEntity) -> Unit, onMatch: (Game) -> Unit, onMultiWatch: () -> Unit,
                  /** Celestial Q: the picture plays in its left column, so the pane keeps the score card. */ colPreview: Boolean = false) {
-    val s by vm.settings.collectAsState()
-    val page by vm.page.collectAsState()
+    val s by vm.settings.collectAsStateWithLifecycle()
+    val page by vm.page.collectAsStateWithLifecycle()
     val sport = vm.sport(s)
     var screen by remember { mutableStateOf(Size.Zero) }
     var pillsAfterBack by remember { mutableStateOf(false) }
@@ -303,18 +306,21 @@ fun SportsSettingsRows(s: AppSettings, update: ((AppSettings) -> AppSettings) ->
 
 @Composable
 private fun androidx.compose.foundation.layout.BoxScope.GamesPage(vm: SportsViewModel, live: LiveViewModel, s: AppSettings, sports: List<Sport>, screen: Size, onFull: (ChannelEntity) -> Unit, onMatch: (Game) -> Unit, colPreview: Boolean) {
-    val offset by vm.dayOffset.collectAsState()
-    val fetched = vm.games.collectAsState().value.let { f -> if (s.spoilerFree && f != null) f.copy(value = f.value.map { it.spoilerFree() }) else f }
-    val failed by vm.failed.collectAsState()
-    val pane = vm.pane.collectAsState().value.let { p -> if (s.spoilerFree && p != null) p.copy(game = p.game.spoilerFree()) else p }
-    val lineups by vm.lineupsOut.collectAsState()
-    val strip by live.strip.collectAsState()
+    val offset by vm.dayOffset.collectAsStateWithLifecycle()
+    val fetched = vm.games.collectAsStateWithLifecycle().value.let { f -> if (s.spoilerFree && f != null) f.copy(value = f.value.map { it.spoilerFree() }) else f }
+    val failed by vm.failed.collectAsStateWithLifecycle()
+    val pane = vm.pane.collectAsStateWithLifecycle().value.let { p -> if (s.spoilerFree && p != null) p.copy(game = p.game.spoilerFree()) else p }
+    val lineups by vm.lineupsOut.collectAsStateWithLifecycle()
+    val strip by live.strip.collectAsStateWithLifecycle()
     val colors = LocalTheme.current.colors
-    LaunchedEffect(sports, offset) { vm.poll(sports, offset, strip) } // stops when the page closes: no calls off screen
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(sports, offset, strip, lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { vm.poll(sports, offset, strip) }
+    }
     // The channel search index (47k names) builds while ESPN answers, not after it on the first lookup.
     LaunchedEffect(strip) { vm.warm(strip) }
     LaunchedEffect(sports) { if (Sport.F1 in sports) vm.loadDriverTeams() }
-    val driverTeams by vm.driverTeams.collectAsState()
+    val driverTeams by vm.driverTeams.collectAsStateWithLifecycle()
     // Day strip
     Row(Modifier.padding(start = 24.dp, top = 98.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         for (d in 0..4) {
@@ -389,7 +395,7 @@ private fun androidx.compose.foundation.layout.BoxScope.GamesPage(vm: SportsView
                 failed -> Text(stringResource(R.string.sports_unavailable), fontSize = 13.sp, color = colors.muted, modifier = Modifier.align(Alignment.Center))
                 // Nothing followed on this day: the game being browsed below (the preview's), else one on now, as the big card.
                 heroes.isEmpty() -> (pane?.game ?: all.firstOrNull { it.state == GameState.IN } ?: all.firstOrNull())?.let { g ->
-                    LaunchedEffect(g.id, g.state, g.start) { vm.watchLineups(g) }
+                    LaunchedEffect(g.id, g.state, g.start, lifecycleOwner) { lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { vm.watchLineups(g) } }
                     Hero(g, favTeams, lineups[g.id] == true, pane?.takeIf { it.game.id == g.id }?.tv, Modifier.height(previewH).fillMaxWidth(),
                         emptyList(), Modifier, onFocused = { heroFocused = it }) { onMatch(g) }
                 } ?: Text(stringResource(R.string.sports_no_favourites), fontSize = 12.sp, color = colors.muted, modifier = Modifier.align(Alignment.Center).padding(horizontal = 20.dp))
@@ -399,7 +405,7 @@ private fun androidx.compose.foundation.layout.BoxScope.GamesPage(vm: SportsView
                 else -> Column(Modifier.fillMaxSize().verticalScroll(favScroll), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     box.forEach { g ->
                         androidx.compose.runtime.key("h" + g.id) {
-                            LaunchedEffect(g.id, g.state, g.start) { vm.watchLineups(g) }
+                            LaunchedEffect(g.id, g.state, g.start, lifecycleOwner) { lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { vm.watchLineups(g) } }
                             Hero(g, favTeams, lineups[g.id] == true, pane?.takeIf { it.game.id == g.id }?.tv, Modifier.height(previewH).fillMaxWidth(),
                                 if (g.race != null) followedDrivers(g, s.sportsTeams, driverTeams) else emptyList(),
                                 if (heroKey(g) == vm.lastFocusedGame) Modifier.focusRequester(back) else Modifier,
@@ -641,7 +647,7 @@ private fun TeamsPage(vm: SportsViewModel, s: AppSettings, sport: Sport) {
     val mine = s.sportsTeams.filter { it.startsWith(sport.key + ":") }
     // F1: each team's drivers under its name.
     LaunchedEffect(sport) { if (sport == Sport.F1) vm.loadDriverTeams() }
-    val driverTeams by vm.driverTeams.collectAsState()
+    val driverTeams by vm.driverTeams.collectAsStateWithLifecycle()
     Row(Modifier.padding(start = 24.dp, top = 104.dp, end = 24.dp, bottom = 12.dp)) {
         LazyColumn(Modifier.width(210.dp).fillMaxSize().panel().padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             items(leagues, key = { it.id }) { l -> Pill(l.name, Modifier.fillMaxWidth(), selected = l == league) { league = l } }

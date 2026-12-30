@@ -16,6 +16,10 @@ import org.imdtv.iptvtv.data.epg.EpgImporter
 import org.imdtv.iptvtv.data.epg.EpgMatcher
 import org.imdtv.iptvtv.data.epg.EpgShareSources
 import org.imdtv.iptvtv.data.epg.XmltvParser
+import org.imdtv.iptvtv.data.epg.withCancellableResponse
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.shareIn
 import org.imdtv.iptvtv.data.repo.CatalogueSync
 import org.imdtv.iptvtv.data.catalogue.tvLanguage
 import kotlinx.coroutines.flow.first
@@ -127,6 +131,12 @@ class AppContainer(context: Context) {
     val settings: SettingsRepository by lazy { SettingsRepository(prefs) }
     // After [settings]: started any earlier, it could run before that field is set (a crash at app start).
     init { background.launch { settings.settings.collect { org.imdtv.iptvtv.data.epg.guideWorkHigh = it.updateSpeed == org.imdtv.iptvtv.data.settings.UpdateSpeed.HIGH } } }
+    /** One lightweight Room invalidation subscription shared by all visible guide surfaces.
+     * Do not observe individual programme batches: only published sources and links change the displayed guide. */
+    val guideChanges by lazy {
+        db.epgDao().observeGuideChanges().map { Unit }
+            .shareIn(background, SharingStarted.WhileSubscribed(3000, replayExpirationMillis = 0), replay = 1)
+    }
     val parental by lazy { org.imdtv.iptvtv.data.parental.ParentalGate(settings) }
     val epgImporter: EpgImporter by lazy { EpgImporter(db, iptvHttp, XmltvParser(), wanted = { epgMatcher.wanted(it) }) }
     val epgMatcher: EpgMatcher by lazy { EpgMatcher(db, settings = { settings.settings.first() }, ownUrls = { providerRepository.playlistGuideUrls(it) }) }
@@ -135,7 +145,7 @@ class AppContainer(context: Context) {
         EpgShareSources(db) { url ->
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 org.imdtv.iptvtv.data.epg.retryNetwork(url) {
-                    http.newCall(okhttp3.Request.Builder().url(url).build()).execute().use { r ->
+                    http.newCall(okhttp3.Request.Builder().url(url).build()).withCancellableResponse { r ->
                         if (!r.isSuccessful) throw java.io.IOException("epgshare01: HTTP ${r.code}")
                         r.body!!.string()
                     }

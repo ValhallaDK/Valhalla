@@ -21,7 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.withFrameNanos
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -68,18 +68,18 @@ import org.imdtv.iptvtv.ui.theme.LocalTheme
 @Composable
 fun PlusGuideScreen(vm: LiveViewModel, nav: @Composable () -> Unit, onFullScreen: (org.imdtv.iptvtv.data.db.ChannelEntity) -> Unit, pingMs: Int? = null) {
     val state = rememberGuideState(vm)
-    val rail by vm.rail.collectAsState()
-    val entry by vm.entry.collectAsState()
-    val channels by vm.channels.collectAsState()
-    val programmes by vm.programmes.collectAsState()
-    val now by vm.now.collectAsState()
-    val focused by vm.focused.collectAsState()
-    val strip by vm.strip.collectAsState()
-    val previewingId by vm.previewingId.collectAsState()
-    val formats by vm.player.formats.collectAsState()
-    val logoSource by vm.logoSource.collectAsState()
-    val cursor = vm.cursor.collectAsState() // read only inside derivedStateOf below
-    val inPast = vm.inPast.collectAsState()
+    val rail by vm.rail.collectAsStateWithLifecycle()
+    val entry by vm.entry.collectAsStateWithLifecycle()
+    val channels by vm.channels.collectAsStateWithLifecycle()
+    val programmes by vm.programmes.collectAsStateWithLifecycle()
+    val now by vm.now.collectAsStateWithLifecycle()
+    val focused by vm.focused.collectAsStateWithLifecycle()
+    val strip by vm.strip.collectAsStateWithLifecycle()
+    val previewingId by vm.previewingId.collectAsStateWithLifecycle()
+    val formats by vm.player.formats.collectAsStateWithLifecycle()
+    val logoSource by vm.logoSource.collectAsStateWithLifecycle()
+    val cursor = vm.cursor.collectAsStateWithLifecycle() // read only inside derivedStateOf below
+    val inPast = vm.inPast.collectAsStateWithLifecycle()
     val colors = LocalTheme.current.colors
     val focusManager = LocalFocusManager.current
     val tabsFocus = remember { FocusRequester() }
@@ -89,7 +89,7 @@ fun PlusGuideScreen(vm: LiveViewModel, nav: @Composable () -> Unit, onFullScreen
     // A tab's menu closed (it may have moved): focus that tab, which is the selected one.
     LaunchedEffect(state.railFocusKey) { if (state.railFocusKey != null) { withFrameNanos { }; toTabs(); state.railFocusKey = null } }
     // Back in the guide goes to the category tabs first; Back there falls through to the app (focus the nav).
-    val backToFull = vm.settings.collectAsState().value.backToFullScreen && previewingId != null // then Back is the app's: full screen
+    val backToFull = vm.settings.collectAsStateWithLifecycle().value.backToFullScreen && previewingId != null // then Back is the app's: full screen
     BackHandler(enabled = state.heldFocus == null && !navFocused && state.menu == null && !backToFull) { toTabs() }
 
     var screen by remember { mutableStateOf(Size.Zero) }
@@ -106,8 +106,8 @@ fun PlusGuideScreen(vm: LiveViewModel, nav: @Composable () -> Unit, onFullScreen
                 .onPreviewKeyEvent { e -> if (e.type == KeyEventType.KeyDown && e.key == Key.DirectionDown) { toTabs(); true } else false }) { nav() }
         }
         if (!navFocused) AppLogo(Modifier.align(Alignment.TopCenter).padding(top = 20.dp).height(20.dp))
-        val st = vm.settings.collectAsState().value
-        val status = listOfNotNull(vm.playlistName.collectAsState().value.takeIf { st.playlistInGuide }, clockTime(now).takeIf { st.showDateTime }, dayDate(now).takeIf { st.showDate }, pingMs?.let { pingLabel(it) }).joinToString("   ")
+        val st = vm.settings.collectAsStateWithLifecycle().value
+        val status = listOfNotNull(vm.playlistName.collectAsStateWithLifecycle().value.takeIf { st.playlistInGuide }, clockTime(now).takeIf { st.showDateTime }, dayDate(now).takeIf { st.showDate }, pingMs?.let { pingLabel(it) }).joinToString("   ")
         if (!navFocused && status.isNotEmpty()) Text(status, fontSize = 12.sp,
             color = Color.White, modifier = Modifier.align(Alignment.TopEnd).padding(top = 16.dp, end = 40.dp))
 
@@ -139,11 +139,11 @@ fun PlusGuideScreen(vm: LiveViewModel, nav: @Composable () -> Unit, onFullScreen
             modifier = Modifier.align(Alignment.TopEnd).padding(top = 46.dp, end = 40.dp).size(300.dp, 169.dp).background(Color.Black))
 
         if (rail?.isEmpty() == true) {
-            Text(stringResource(if (vm.hasChannels.collectAsState().value) R.string.live_all_hidden else R.string.live_no_channels), fontSize = 16.sp,
+            Text(stringResource(if (vm.hasChannels.collectAsStateWithLifecycle().value) R.string.live_all_hidden else R.string.live_no_channels), fontSize = 16.sp,
                 color = Color.White, modifier = Modifier.padding(start = 40.dp, top = 300.dp))
         }
         // The first tab switches playlist, as the other themes' category list header does.
-        val others by vm.otherPlaylists.collectAsState()
+        val others by vm.otherPlaylists.collectAsStateWithLifecycle()
         var pickingPlaylist by remember { mutableStateOf(false) }
         if (pickingPlaylist) org.imdtv.iptvtv.ui.ContextMenu(stringResource(R.string.live_rail_pick_playlist), others.map { o ->
             o.provider.railTitle() to { pickingPlaylist = false; vm.usePlaylistAt(o.provider.id, null) }
@@ -160,7 +160,7 @@ fun PlusGuideScreen(vm: LiveViewModel, nav: @Composable () -> Unit, onFullScreen
                 onMove = { d -> state.railMove?.let { vm.moveRail(it.entry, d) } },
                 onMoveEnd = { cancel -> endRailMove(vm, state, rail.orEmpty(), cancel) },
                 modifier = Modifier.fillMaxWidth().height(26.dp),
-                playlistTab = vm.playlistName.collectAsState().value.takeIf { others.isNotEmpty() }, onPlaylist = { pickingPlaylist = true },
+                playlistTab = vm.playlistName.collectAsStateWithLifecycle().value.takeIf { others.isNotEmpty() }, onPlaylist = { pickingPlaylist = true },
             )
             // Panel full-bleed, content inside the TV-safe margin (overscan hides the outer edge).
             Column(Modifier.fillMaxSize().background(colors.panel).padding(start = 24.dp, end = 16.dp, top = 4.dp, bottom = 14.dp),

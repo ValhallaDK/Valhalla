@@ -50,15 +50,20 @@ class XmltvParser {
     /** Reject unwanted channel/time windows before parsing titles, descriptions, categories or ratings. */
     fun parse(input: InputStream, onChannel: (XChannel) -> Unit, onProgramme: (XProgramme) -> Unit,
               acceptProgramme: (String, Long, Long) -> Boolean): Int =
-        parseInternal(input, onChannel, onProgramme, acceptProgramme, null)
+        parseSelected(input, onChannel, onProgramme, { true }, acceptProgramme)
+
+    /** Fast path for a known directory: skip unwanted channel bodies without decoding their timestamps. */
+    fun parseSelected(input: InputStream, onChannel: (XChannel) -> Unit, onProgramme: (XProgramme) -> Unit,
+                      acceptChannel: (String) -> Boolean, acceptProgramme: (String, Long, Long) -> Boolean): Int =
+        parseInternal(input, onChannel, onProgramme, acceptProgramme, null, acceptChannel)
 
     /** First pass over interleaved XMLTV: read channel names and IDs without decoding any programme timestamps or bodies. */
     fun scanDirectory(input: InputStream, onChannel: (XChannel) -> Unit, onProgrammeId: (String) -> Unit) {
-        parseInternal(input, onChannel, {}, { _, _, _ -> false }, onProgrammeId)
+        parseInternal(input, onChannel, {}, { _, _, _ -> false }, onProgrammeId, { true })
     }
 
     private fun parseInternal(input: InputStream, onChannel: (XChannel) -> Unit, onProgramme: (XProgramme) -> Unit,
-                              acceptProgramme: (String, Long, Long) -> Boolean, directoryId: ((String) -> Unit)?): Int {
+                              acceptProgramme: (String, Long, Long) -> Boolean, directoryId: ((String) -> Unit)?, acceptChannel: (String) -> Boolean): Int {
         // Channel schedules repeat timestamps. Cache within a single file, with a bound on memory.
         val times = HashMap<String, Long?>()
         fun time(value: String?): Long? {
@@ -89,6 +94,11 @@ class XmltvParser {
                         val channel = p.getAttributeValue(null, "channel")?.trim()
                         if (directoryId != null) {
                             if (!channel.isNullOrEmpty()) directoryId(channel)
+                            skip(p)
+                            event = p.next()
+                            continue
+                        }
+                        if (!channel.isNullOrEmpty() && !acceptChannel(channel)) {
                             skip(p)
                             event = p.next()
                             continue

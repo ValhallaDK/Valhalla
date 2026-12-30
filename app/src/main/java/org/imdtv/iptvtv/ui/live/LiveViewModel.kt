@@ -217,7 +217,7 @@ class LiveViewModel(app: Application) : AndroidViewModel(app) {
     internal fun setGuideViewport(page: Int?) { guidePage.value = page }
 
     val programmes: StateFlow<Map<Long, List<GuideProgramme>>> =
-        combine(channels, windowStart, c.db.epgDao().observeGuideVersion(), guideBump, inPast) { ch, w, _, _, past -> Triple(ch, w, past) }
+        combine(channels, windowStart, c.guideChanges, guideBump, inPast) { ch, w, _, _, past -> Triple(ch, w, past) }
         .combine(guidePage) { request, page -> request to page }
         .mapLatest { (request, page) ->
             val (ch, w, past) = request
@@ -615,7 +615,7 @@ class LiveViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Now and next for the overlay's Recents cards, which may be outside the selected category. */
     val recentProgrammes: StateFlow<Map<Long, List<GuideProgramme>>> =
-        combine(recents, now, c.db.epgDao().observeGuideVersion()) { r, n, _ -> r to n }
+        combine(recents, now, c.guideChanges) { r, n, _ -> r to n }
             .mapLatest { (r, n) -> guide.programmes(r, n, n + 12 * 3_600_000L) } // now and next
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap()) // not while browsing the guide alone
 
@@ -631,7 +631,7 @@ class LiveViewModel(app: Application) : AndroidViewModel(app) {
             now.map { it / 300_000L }.distinctUntilChanged(),
             favouriteChannels.map { rows -> rows.filter { it.providerId == id }.map { it.id }.toSet() }.distinctUntilChanged(),
             recents.map { rows -> rows.filter { it.providerId == id }.map { it.id } }.distinctUntilChanged(),
-            c.db.epgDao().observeGuideVersion(),
+            c.guideChanges,
         ) { opts, _, favs, recent, _ -> Triple(opts, favs, recent) }
             .mapLatest { (opts, favs, recent) ->
                 if (!opts.enabled) org.imdtv.iptvtv.data.repo.RadarFeed(ready = true) else {
@@ -647,20 +647,21 @@ class LiveViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Home's Danish and sport starters: revise a bounded local EPG pool when its data or settings change, at most every five minutes. */
     internal val homeTvSchedule: StateFlow<org.imdtv.iptvtv.data.repo.HomeTvSchedule> = providerId.flatMapLatest { id ->
-        combine(
-            c.db.channelDao().observeHomeScheduleRows(id).distinctUntilChanged(),
-            c.settings.settings.map { org.imdtv.iptvtv.data.repo.HomeTvScheduleOptions.from(it) }.distinctUntilChanged(),
-            now.map { it / 300_000L }.distinctUntilChanged(),
-            c.db.epgDao().observeGuideVersion(),
-        ) { rows, opts, _, _ -> rows to opts }.mapLatest { (rows, opts) ->
-            if (!opts.enabled) org.imdtv.iptvtv.data.repo.HomeTvSchedule(ready = true) else {
-                delay(500)
-                try {
-                    org.imdtv.iptvtv.data.repo.HomeTvScheduleRepository(c.db).load(rows, opts, System.currentTimeMillis())
-                } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                  catch (e: Exception) { android.util.Log.w("ValhallaHome", "Local schedule unavailable", e); org.imdtv.iptvtv.data.repo.HomeTvSchedule(ready = true) }
-            }
-        }.flowOn(kotlinx.coroutines.Dispatchers.Default).onStart { emit(org.imdtv.iptvtv.data.repo.HomeTvSchedule()) }
+        c.settings.settings.map { org.imdtv.iptvtv.data.repo.HomeTvScheduleOptions.from(it) }
+            .distinctUntilChanged().flatMapLatest { opts ->
+                if (!opts.enabled) kotlinx.coroutines.flow.flowOf(org.imdtv.iptvtv.data.repo.HomeTvSchedule(ready = true))
+                else combine(
+                    c.db.channelDao().observeHomeScheduleRows(id).distinctUntilChanged(),
+                    now.map { it / 300_000L }.distinctUntilChanged(),
+                    c.guideChanges,
+                ) { rows, _, _ -> rows }.mapLatest { rows ->
+                    delay(500)
+                    try {
+                        org.imdtv.iptvtv.data.repo.HomeTvScheduleRepository(c.db).load(rows, opts, System.currentTimeMillis())
+                    } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                      catch (e: Exception) { android.util.Log.w("ValhallaHome", "Local schedule unavailable; retaining previous rows", e); null }
+                }.filterNotNull()
+            }.flowOn(kotlinx.coroutines.Dispatchers.Default).onStart { emit(org.imdtv.iptvtv.data.repo.HomeTvSchedule()) }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(stopTimeoutMillis = 5_000, replayExpirationMillis = 0), org.imdtv.iptvtv.data.repo.HomeTvSchedule())
 
     /** Home › Sport On Now: the channels of the active playlist's visible live categories named like "Sport" (as the naijaping fork). */
@@ -669,13 +670,13 @@ class LiveViewModel(app: Application) : AndroidViewModel(app) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     /** What's on now on [homeSportChannels] (a minute's window: 300 channels' 12 hours took ~2.5 s); null until first worked out. */
     val homeSportNow: StateFlow<Map<Long, List<GuideProgramme>>?> =
-        combine(homeSportChannels, now, c.db.epgDao().observeGuideVersion()) { l, n, _ -> l to n }
+        combine(homeSportChannels, now, c.guideChanges) { l, n, _ -> l to n }
             .mapLatest { (list, n) -> guide.programmes(list, n, n + 60_000L) }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     /** Home only needs the playing channel's current programme; all widget EPG data is shared above. */
     val homeProgrammes: StateFlow<Map<Long, List<GuideProgramme>>> =
-        combine(previewed, now, c.db.epgDao().observeGuideVersion()) { ch, n, _ -> ch to n }
+        combine(previewed, now, c.guideChanges) { ch, n, _ -> ch to n }
             .mapLatest { (ch, n) -> if (ch == null) emptyMap() else guide.programmes(listOf(ch), n, n + 1) }
             .flowOn(kotlinx.coroutines.Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())

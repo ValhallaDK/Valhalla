@@ -141,6 +141,9 @@ data class CountryCount(val country: String?, val channels: Int, val hidden: Boo
 /** A channel for [org.imdtv.iptvtv.data.catalogue.findPopular]; [country] is its category's. */
 data class PopularRow(val id: Long, val name: String, val country: String?)
 
+/** Only the fields used for guide matching, not stream URLs, logos or other catalogue metadata. */
+data class GuideChannelIdentity(val id: Long, val name: String, val tvgId: String?)
+
 @Dao
 abstract class ChannelDao {
     @Query("SELECT COUNT(*) FROM channel WHERE providerId = :providerId") abstract suspend fun count(providerId: Long): Int
@@ -157,6 +160,12 @@ abstract class ChannelDao {
                 (coalesce(c.hidden, 0) = 0 OR ch.id IN (SELECT itemId FROM favourite WHERE providerId = :providerId AND kind = 'LIVE')
                  OR ch.id IN (SELECT channelId FROM custom_group_channel)) ORDER BY ch.id""")
     abstract suspend fun shownIdsForGuide(providerId: Long): List<Long>
+
+    @Query("""SELECT ch.id, ch.name, ch.tvgId FROM channel ch LEFT JOIN category c ON c.id = ch.categoryId
+              WHERE ch.providerId = :providerId AND ch.hidden = 0 AND
+                (coalesce(c.hidden, 0) = 0 OR ch.id IN (SELECT itemId FROM favourite WHERE providerId = :providerId AND kind = 'LIVE')
+                 OR ch.id IN (SELECT channelId FROM custom_group_channel)) ORDER BY ch.id""")
+    abstract suspend fun shownIdentitiesForGuide(providerId: Long): List<GuideChannelIdentity>
 
     @Query("""SELECT DISTINCT c.country FROM channel ch LEFT JOIN category c ON c.id = ch.categoryId
               WHERE ch.providerId = :providerId AND ch.hidden = 0 AND
@@ -564,6 +573,8 @@ interface EpgDao {
 
     @Query("SELECT * FROM epg_link WHERE channelId IN (SELECT id FROM channel WHERE providerId = :providerId)")
     suspend fun links(providerId: Long): List<EpgLinkEntity>
+    @Query("SELECT * FROM epg_link WHERE manual = 1 AND channelId IN (SELECT id FROM channel WHERE providerId = :providerId)")
+    suspend fun manualLinks(providerId: Long): List<EpgLinkEntity>
     @Query("SELECT * FROM epg_link WHERE channelId = :channelId") suspend fun link(channelId: Long): EpgLinkEntity?
     @Query("DELETE FROM epg_link WHERE channelId = :id") suspend fun deleteLink(id: Long)
     @Query("DELETE FROM epg_link WHERE manual = 1 AND channelId IN (SELECT id FROM channel WHERE providerId = :providerId)")
@@ -584,6 +595,9 @@ interface EpgDao {
     // Offsets are in it so a changed source offset re-reads the guide without a refresh.
     @Query("SELECT coalesce((SELECT max(lastFetched) FROM epg_source), 0) + (SELECT count(*) FROM epg_link) + (SELECT coalesce(sum(offsetMinutes), 0) FROM epg_source)")
     fun observeGuideVersion(): Flow<Long>
+    /** Room emits on committed invalidations even when the cheap numeric value is unchanged. */
+    @Query("SELECT EXISTS(SELECT 1 FROM epg_source) + EXISTS(SELECT 1 FROM epg_link)")
+    fun observeGuideChanges(): Flow<Int>
     @Query("DELETE FROM epg_link WHERE manual = 0 AND channelId IN (SELECT id FROM channel WHERE providerId = :providerId)")
     suspend fun deleteAutoLinks(providerId: Long)
     @Query("DELETE FROM epg_link WHERE manual = 0 AND channelId IN (:ids)")
