@@ -41,7 +41,7 @@ class CatalogueSyncWorker(context: Context, params: WorkerParameters) : Coroutin
         // 30 min early still counts: the periodic run may start a little before the period is up.
         val s = c.settings.settings.first()
         // #182: a switched-off playlist keeps its settings but isn't updated until it's switched back on.
-        for (p in c.db.providerDao().all().filter { it.enabled }) {
+        for (p in c.db.providerDao().all().filter { it.enabled && !it.setupPending }) {
             val maxAge = if (p.type.mediaServer && s.serverUpdateOnStart && inputData.getBoolean(LAUNCH, false)) kotlin.time.Duration.ZERO
                 else (if (p.type.mediaServer) s.serverUpdateHours else s.playlistUpdateHours).hours - 30.minutes
             runCatching { c.providerRepository.syncIfStale(p.id, maxAge) }

@@ -20,6 +20,7 @@ import android.util.Log
 import androidx.room.withTransaction
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -52,14 +53,18 @@ class ProviderRepository(
      * A media server is active only when there is no IPTV playlist: 0.7.0's Movies rail switched to Plex, which emptied
      * Live TV and moved the open-source guide sync onto it; this also repairs boxes left that way.
      */
-    val activeProviderId: Flow<Long?> = prefs.data.map { it[activeKey] }.distinctUntilChanged().map { id ->
-        val ids = db.providerDao().liveIds().ifEmpty { db.providerDao().ids() }
-        id?.takeIf { it in ids } ?: ids.firstOrNull()
-    }
+    val activeProviderId: Flow<Long?> = combine(
+        prefs.data.map { it[activeKey] }.distinctUntilChanged(),
+        db.providerDao().observeAll().map { rows ->
+            val ready = rows.filter { !it.setupPending }
+            ready.filter { !it.type.mediaServer }.ifEmpty { ready }.map { it.id }
+        }.distinctUntilChanged()
+    ) { id, ids -> id?.takeIf { it in ids } ?: ids.firstOrNull() }.distinctUntilChanged()
 
     /** [active], then the other playlists switched on with [k] loaded, by name: what All and Search cover. */
     suspend fun inUse(active: Long, k: Kind): List<Long> =
-        listOf(active) + db.providerDao().all().inPlaylistOrder(playlistOrder()).filter { it.id != active && it.enabled && it.loads(k) }.map { it.id }
+        db.providerDao().all().filter { !it.setupPending && (it.id == active || it.enabled && it.loads(k)) }
+            .inPlaylistOrder(playlistOrder()).sortedBy { it.id != active }.map { it.id }
 
     private val resumeChecked = java.util.concurrent.ConcurrentHashMap<Long, Long>()
 
@@ -212,9 +217,22 @@ class ProviderRepository(
         return id
     }
 
+    /** Only Xtream guarantees separate category endpoints without reading the full item catalogue. */
+    suspend fun discoverSetupCategories(providerId: Long): Boolean = withContext(Dispatchers.IO) {
+        val p = db.providerDao().get(providerId) ?: return@withContext false
+        if (p.type != org.imdtv.iptvtv.data.db.ProviderType.XTREAM) return@withContext false
+        sync.discoverSetupCategories(providerId, sourceFor(p), p::loads)
+    }
+
+    suspend fun finishSetup(providerId: Long) {
+        db.providerDao().setSetupPhase(providerId, org.imdtv.iptvtv.data.db.SETUP_CONFIGURED)
+        runAfterSync(providerId)
+    }
+
     suspend fun syncIfStale(providerId: Long, maxAge: Duration = 24.hours): SyncResult? = HeavyDataWork.withLock {
         // Check freshness after waiting, not before: the launch/periodic/manual job ahead of us may have just synced it.
         val p = db.providerDao().get(providerId) ?: return@withLock null
+        if (p.setupPending) return@withLock null
         val last = p.lastSync
         if (last == null || now() - last >= maxAge.inWholeMilliseconds) syncNowLocked(providerId) else null
     }
@@ -265,8 +283,10 @@ class ProviderRepository(
             }
         }
         db.providerDao().setLastSync(providerId, now())
-        importResume(providerId, minGapMs = 0)
-        runAfterSync(providerId)
+        if (db.providerDao().get(providerId)?.setupPending == false) {
+            importResume(providerId, minGapMs = 0)
+            runAfterSync(providerId)
+        }
         result
     }
 

@@ -29,6 +29,9 @@ import org.imdtv.iptvtv.data.catalogue.displayName
 import org.imdtv.iptvtv.data.catalogue.parseStripList
 import org.imdtv.iptvtv.data.db.ChannelEntity
 import org.imdtv.iptvtv.data.db.ProviderEntity
+import org.imdtv.iptvtv.data.db.SETUP_CHOOSE
+import org.imdtv.iptvtv.data.db.SETUP_IMPORT
+import org.imdtv.iptvtv.data.repo.SyncResult
 import org.imdtv.iptvtv.data.settings.AppSettings
 import org.imdtv.iptvtv.data.db.ProviderType
 import org.imdtv.iptvtv.data.model.StreamFormat
@@ -95,9 +98,10 @@ data class FormState(
     val setupCategories: List<org.imdtv.iptvtv.data.db.CategoryEntity>? = null,
     val setupCountryCounts: List<org.imdtv.iptvtv.data.db.CountryCount> = emptyList(),
     val setupMatchLanguage: Boolean = false,
-) {
-    val canWatchDuringImport: Boolean get() = busy && job == FormJob.ADD && result == null && providerId != null && load?.liveReady == true
-}
+    /** Xtream categories are already known, but its item catalogues have not been imported. */
+    val setupNeedsCatalogue: Boolean = false,
+    val discoveringCategories: Boolean = false,
+)
 
 /** Navigation stack, provider setup form and the shared player. */
 class AppViewModel(app: Application) : AndroidViewModel(app) {
@@ -126,12 +130,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         viewModelScope.launch {
             // Off: still collapse a backlog of queued runs left by 0.5.1 and older.
-            EpgRefreshWorker.runNow(getApplication(), automatic = true, backlogOnly = !c.settings.settings.first().epgUpdateOnStart)
+            if (c.db.providerDao().all().any { !it.setupPending })
+                EpgRefreshWorker.runNow(getApplication(), automatic = true, backlogOnly = !c.settings.settings.first().epgUpdateOnStart)
         }
         viewModelScope.launch {
             c.watchNext
             val link = homeCard.also { homeCard = null }
             val active = c.providerRepository.activeProviderId.first()
+            val pending = c.db.providerDao().all().firstOrNull { it.setupPending }
+            if (pending != null) {
+                hasProvider = c.db.providerDao().all().any { !it.setupPending }
+                stack.value = listOf(Screen.Setup())
+                resumeSetup(pending)
+                return@launch
+            }
             hasProvider = active != null
             // A home screen card (#67): its channel plays, whatever Last channel on start says.
             val s = c.settings.settings.first().let { if (link == org.imdtv.iptvtv.home.WatchNext.LIVE) it.copy(lastChannelOnStart = true) else it }
@@ -370,50 +382,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             username = login, password = pass,
             userAgent = agent, streamFormat = StreamFormat.TS,
             epgOverrideUrls = epgUrls.split('\n', ',', ' ').map { it.trim() }.filter { it.isNotEmpty() },
-            lastSync = null, contentOff = contentOff,
+            lastSync = null, contentOff = contentOff, setupPhase = SETUP_CHOOSE,
         )
         startImport(FormState(busy = true, load = LoadState.of(), name = entity.name, m3u = type == ProviderType.M3U)) { show ->
             var id: Long? = null
             try {
                 id = withContext(NonCancellable) { c.providerRepository.add(entity) } // cancelled inside, it would be added with no id to undo
                 show { it.copy(providerId = id) }
-                var missing: String? = null
-                val r = try { c.providerRepository.syncNow(id, onStage = { s -> show { it.copy(load = it.load?.after(s, System.currentTimeMillis())) } }) }
-                catch (e: Exception) {
-                    currentCoroutineContext().ensureActive()
-                    // The channels are in and only movies or series failed (a huge or rate-limited portal): keep them rather than throw it all away.
-                    val channels = c.db.channelDao().count(id)
-                    if (channels == 0) throw e
-                    android.util.Log.w("AppViewModel", "Add ${type.name} playlist: only partly loaded", e)
-                    missing = str(R.string.set_b_partly_loaded, e.uiText(getApplication()) ?: e::class.simpleName ?: "")
-                    org.imdtv.iptvtv.data.repo.SyncResult(0, channels, 0, 0, 0)
-                }
-                fun continued(): Boolean {
-                    if (!continuedImports.remove(id ?: return false)) return false
-                    // The initial live catalogue was committed before the user chose to leave setup.
-                    // Do not reopen setup, change the active playlist, or cancel the background import.
-                    if (missing != null) android.widget.Toast.makeText(getApplication<Application>(), missing, android.widget.Toast.LENGTH_LONG).show()
-                    return true
-                }
-                if (continued()) return@startImport
-                val countries = c.db.categoryDao().countryCounts(id)
-                val categories = org.imdtv.iptvtv.data.repo.setupCategoryOrder(c.db.categoryDao().allKinds(id))
-                currentCoroutineContext().ensureActive() // cancelled at the very end: removed, not half kept
-                if (continued()) return@startImport
-                c.providerRepository.setActive(id)
-                if (continued()) return@startImport
-                hasProvider = true
-                // Start the guide after the user saves their visible categories, not while choosing them.
-                // Loaded through a certificate Android refused (LenientTls): said once, here, so the user knows what they accepted.
-                val cert = runCatching { java.net.URI(entity.url).host }.getOrNull()?.takeIf { it in org.imdtv.iptvtv.data.net.LenientTls.untrusted }
-                    ?.let { str(R.string.set_b_untrusted_cert) }
-                show { it.copy(busy = false, load = null, result = r, countries = countries.ifEmpty { null },
-                    setupCategories = categories.ifEmpty { null }, setupCountryCounts = countries, providerId = id,
-                    notice = listOfNotNull(cert, missing).joinToString("\n\n").ifEmpty { null }) }
-                if (categories.isEmpty()) saveSetupCategories(emptyList())
+                prepareSetup(entity.copy(id = id), show)
             } catch (e: Exception) {
                 // Cancelled or failed: don't leave a half-added provider behind; the user will retry with corrected details.
-                withContext(NonCancellable) { id?.let { continuedImports.remove(it); c.providerRepository.remove(it) } }
+                withContext(NonCancellable) { id?.let { c.providerRepository.remove(it) } }
                 currentCoroutineContext().ensureActive() // cancelled: nothing to say (a timeout inside the import is an error, though)
                 android.util.Log.w("AppViewModel", "Add ${type.name} playlist failed", e) // for Send logs on the form
                 show { FormState(error = loadError(e)) }
@@ -421,12 +400,86 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** The same persisted setup is resumed after Android kills the process, without running EPG or TMDB. */
+    private fun resumeSetup(p: ProviderEntity) {
+        startImport(FormState(busy = true, load = LoadState.of(), name = p.name, providerId = p.id,
+            m3u = p.type == ProviderType.M3U)) { show ->
+            try {
+                if (p.setupPhase == SETUP_IMPORT) {
+                    val (result, missing) = if (p.lastSync != null) existingSetupResult(p.id) to null else loadSetupCatalogue(p, show)
+                    completeSetup(p.id)
+                    show { it.copy(busy = false, load = null, result = result, notice = missing) }
+                } else prepareSetup(p, show)
+            } catch (e: Exception) {
+                withContext(NonCancellable) {
+                    // A cancelled or failed unfinished setup is not allowed to leak into the normal catalogue.
+                    c.providerRepository.remove(p.id)
+                }
+                currentCoroutineContext().ensureActive()
+                show { FormState(error = loadError(e)) }
+            }
+        }
+    }
+
+    private suspend fun existingSetupResult(id: Long) = SyncResult(
+        c.db.categoryDao().allKinds(id).size, c.db.channelDao().count(id),
+        c.db.movieDao().count(id), c.db.seriesDao().count(id), 0)
+
+    private suspend fun loadSetupCatalogue(p: ProviderEntity, show: ((FormState) -> FormState) -> Unit): Pair<SyncResult, String?> {
+        var missing: String? = null
+        val r = try {
+            c.providerRepository.syncNow(p.id, onStage = { stage -> show { it.copy(load = it.load?.after(stage, System.currentTimeMillis())) } })
+        } catch (e: Exception) {
+            currentCoroutineContext().ensureActive()
+            // Preserve a successfully imported live catalogue when a huge VOD/series endpoint fails.
+            val channels = c.db.channelDao().count(p.id)
+            if (channels == 0) throw e
+            android.util.Log.w("AppViewModel", "Add ${p.type.name} playlist: only partly loaded", e)
+            missing = str(R.string.set_b_partly_loaded, e.uiText(getApplication()) ?: e::class.simpleName ?: "")
+            SyncResult(0, channels, 0, 0, 0)
+        }
+        return r to missing
+    }
+
+    private suspend fun prepareSetup(p: ProviderEntity, show: ((FormState) -> FormState) -> Unit) {
+        // Xtream can supply the country/category list without downloading hundreds of thousands of items.
+        // M3U and other providers retain their existing importer when category discovery is not available.
+        if (p.type == ProviderType.XTREAM && p.lastSync == null) show { it.copy(discoveringCategories = true) }
+        val preflight = if (p.lastSync == null) try { c.providerRepository.discoverSetupCategories(p.id) }
+            catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                android.util.Log.w("AppViewModel", "Category discovery unavailable; using catalogue importer", e)
+                false
+            } else false
+        show { it.copy(discoveringCategories = false) }
+        val (result, missing) = when {
+            preflight -> null to null
+            p.lastSync != null -> existingSetupResult(p.id) to null
+            else -> loadSetupCatalogue(p, show)
+        }
+        val countries = c.db.categoryDao().countryCounts(p.id)
+        val categories = org.imdtv.iptvtv.data.repo.setupCategoryOrder(c.db.categoryDao().allKinds(p.id))
+        currentCoroutineContext().ensureActive()
+        val cert = runCatching { java.net.URI(p.url).host }.getOrNull()?.takeIf { it in org.imdtv.iptvtv.data.net.LenientTls.untrusted }
+            ?.let { str(R.string.set_b_untrusted_cert) }
+        show { it.copy(busy = false, load = null, result = result, countries = countries.ifEmpty { null },
+            setupCategories = categories.ifEmpty { null }, setupCountryCounts = countries, providerId = p.id,
+            setupNeedsCatalogue = preflight,
+            notice = listOfNotNull(cert, missing).joinToString("\n\n").ifEmpty { null }) }
+        if (categories.isEmpty()) saveSetupCategories(emptyList())
+    }
+
+    private suspend fun completeSetup(id: Long) {
+        c.providerRepository.setActive(id)
+        c.providerRepository.finishSetup(id)
+        hasProvider = true
+        EpgRefreshWorker.runNow(getApplication())
+    }
+
     /** The form is left for the welcome screen. */
     fun clearError() { if (form.value.error != null) form.value = FormState() }
 
     private var importJob: Job? = null
-    // Only touched by this ViewModel's main-thread import/continue handlers.
-    private val continuedImports = mutableSetOf<Long>()
     /** Which import the form shows: one cancelled may still report for a moment. */
     @Volatile private var importRun = 0
 
@@ -434,18 +487,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val run = ++importRun
         form.value = start
         importJob = viewModelScope.launch { work { change -> form.update { if (run == importRun) change(it) else it } } }
-    }
-
-    /** First setup: the active provider's live channels were saved. Leave film/series import running. */
-    fun watchDuringImport() {
-        val state = form.value
-        val id = state.providerId ?: return
-        if (!state.canWatchDuringImport || !continuedImports.add(id)) return
-        // ProviderRepository.add makes the very first playlist active. Start the guide using the stored
-        // channels and keep the importJob alive; done() only invalidates its setup progress callbacks.
-        hasProvider = true
-        EpgRefreshWorker.runNow(getApplication(), automatic = true)
-        done()
     }
 
     /** The loading screen's Cancel / Back: an add is undone; an edit goes on in the background. */
@@ -476,25 +517,32 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (countries.isNotEmpty()) form.value = state.copy(countries = countries, setupCategories = draft, error = null)
     }
 
-    /** Save visibility and order for the new playlist, then import its guide in the background. */
+    /** Commit selections first; the new provider is not eligible for EPG/TMDB until setup is finished. */
     fun saveSetupCategories(draft: List<org.imdtv.iptvtv.data.db.CategoryEntity>) {
         val state = form.value
         val id = state.providerId ?: return
-        if (state.busy || state.result == null) return
-        startImport(state.copy(countries = null, setupCategories = null, error = null, busy = true, load = LoadState(emptyList()))) { show ->
+        if (state.busy || (!state.setupNeedsCatalogue && state.result == null)) return
+        startImport(state.copy(countries = null, setupCategories = null, result = null, error = null, busy = true,
+            load = if (state.setupNeedsCatalogue) LoadState.of() else LoadState(emptyList()))) { show ->
             try {
+                val p = c.db.providerDao().get(id) ?: error("Playlist removed")
+                // Category choices and durable stage are atomic. If the process dies, startup resumes the import.
+                org.imdtv.iptvtv.data.repo.CategoryRepository(c.db).saveSetup(id, draft, SETUP_IMPORT)
+                if (state.setupMatchLanguage) c.settings.update { it.copy(matchTvLanguage = true) }
+                val (result, missing) = if (state.setupNeedsCatalogue) loadSetupCatalogue(p, show) else state.result to null
+                withContext(NonCancellable) { completeSetup(id) }
+                show { it.copy(busy = false, load = null, result = result, setupNeedsCatalogue = false,
+                    notice = listOfNotNull(state.notice, missing).joinToString("\n\n").ifEmpty { null }) }
+            } catch (e: CancellationException) {
                 withContext(NonCancellable) {
-                    org.imdtv.iptvtv.data.repo.CategoryRepository(c.db).saveSetup(id, draft)
-                    if (state.setupMatchLanguage) c.settings.update { it.copy(matchTvLanguage = true) }
-                    EpgRefreshWorker.runNow(getApplication())
+                    if (c.db.providerDao().get(id)?.setupPending == true) c.providerRepository.remove(id)
                 }
+                throw e
             } catch (e: Exception) {
                 currentCoroutineContext().ensureActive()
                 android.util.Log.w("AppViewModel", "Initial category settings failed", e)
                 show { state.copy(countries = null, setupCategories = draft, error = loadError(e), busy = false, load = null) }
-                return@startImport
             }
-            show { it.copy(busy = false, load = null) }
         }
     }
 

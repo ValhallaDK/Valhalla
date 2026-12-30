@@ -116,6 +116,25 @@ class CatalogueSync(
         )
     }
 
+    /** Xtream exposes category endpoints separately from the very large item catalogues.
+     * Fetch all three lightweight lists before writing any; the ordinary import still handles unusual servers. */
+    suspend fun discoverSetupCategories(providerId: Long, source: PlaylistSource, loads: (Kind) -> Boolean): Boolean {
+        val categories = buildMap {
+            if (loads(Kind.LIVE)) put(Kind.LIVE, source.liveCategories())
+            if (loads(Kind.MOVIE)) put(Kind.MOVIE, source.vodCategories())
+            if (loads(Kind.SERIES)) put(Kind.SERIES, source.seriesCategories())
+        }
+        // Empty endpoints may mean an incompatible server; use the normal importer in that case.
+        if (categories.values.none { it.isNotEmpty() }) return false
+        db.withTransaction {
+            for ((kind, list) in categories) {
+                val choices = (list + Category(UNCATEGORISED, "Uncategorised", kind)).distinctBy { it.remoteId }
+                syncCategories(providerId, kind, choices)
+            }
+        }
+        return true
+    }
+
     /** Removes one kind of [providerId]'s catalogue (with its favourites/progress) without fetching anything. */
     suspend fun clear(providerId: Long, kind: Kind) {
         when (kind) {
@@ -176,6 +195,10 @@ class CatalogueSync(
         }
         val existing = dao.byRemoteIds(providerId, kind).associateBy { it.remoteId }
         val language = keepLanguage()
+        val phase = db.providerDao().get(providerId)?.setupPhase
+        val setupImport = phase == org.imdtv.iptvtv.data.db.SETUP_IMPORT
+        val restricted = phase == org.imdtv.iptvtv.data.db.SETUP_CONFIGURED && existing.values.any { it.hidden }
+        val visibleCountries = if (restricted) existing.values.filter { !it.hidden }.mapTo(HashSet()) { it.country } else emptySet()
         var nextOrder = (existing.values.maxOfOrNull { it.sortOrder } ?: -1) + 1
         var newlyHidden = 0
         val unique = incoming.distinctBy { it.remoteId }
@@ -189,7 +212,7 @@ class CatalogueSync(
                 e.copy(name = c.name, country = country, hidden = e.hidden || nowForeign)
             } ?: run {
                 val country = detectCountry(c.name)
-                val hidden = hideRules.any { it.containsMatchIn(c.name) } || (language != null && !matchesLanguage(country, language))
+                val hidden = (setupImport && existing.isNotEmpty()) || (restricted && country !in visibleCountries) || hideRules.any { it.containsMatchIn(c.name) } || (language != null && !matchesLanguage(country, language))
                 if (hidden) newlyHidden++
                 CategoryEntity(providerId = providerId, kind = kind, remoteId = c.remoteId, name = c.name,
                     sortOrder = nextOrder++, hidden = hidden, country = country)

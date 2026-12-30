@@ -91,3 +91,10 @@ The mock-ups use fictitious Danish channels and programmes; they are illustrativ
 - Count favourites and recents without allocating full rows; batch genre lists by SQLite-safe category chunks. Avoid re-sorting unchanged channel lists and unnecessary startup search warm-up. VOD search warm-up follows the screen lifetime.
 - Direct lookup of the channel's provider when tuning, reversible cancellation of obsolete latency probes, lifecycle-aware VOD collection. Detail requests follow focus; bounded in-memory detail/score caches preserve the playing series. Danish metadata and its existing disk limits remain unchanged.
 - Regression checks: multi-batch catalogue diff and user fields; large Xtream arrays, empty responses and broken feeds; grouped channel ordering/counts; pinned-series cache eviction. Hardware benchmarks and manual smoke tests still pending.
+
+## Stability milestone 3 — selection-first setup and remote navigation
+
+- Xtream discovery uses lightweight category lists before the large item catalogue; other sources keep their compatible importer. The full catalogue remains available so hidden categories can be re-enabled later.
+- Persist an unfinished setup phase in Room; background EPG, catalogue refresh and automatic TMDB ignore that provider until saved selections and initial import are complete. Existing installations migrate as ready. Interrupted setup resumes without enabling background work.
+- Hide unselected categories in sorting mode and hide unused countries in language settings unless explicitly requested. Left or Right from a marked category focuses the pinned move action; the selection remains intact.
+- Regression checks cover discovery before content, preserved visibility across full sync, no TMDB work without selected providers and hidden categories excluded from sorting. Physical Chromecast and large-server testing is still needed.

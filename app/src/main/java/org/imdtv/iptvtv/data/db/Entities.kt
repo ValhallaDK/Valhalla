@@ -26,6 +26,12 @@ enum class NameRuleType { BUILTIN, FIND_REPLACE, REGEX }
 const val ORIGIN_PLAYLIST = "PLAYLIST"
 const val ORIGIN_EPGSHARE = "EPGSHARE"
 
+/** Persisted setup phases: automatic jobs must never use a provider until the choices are committed. */
+const val SETUP_READY = 0
+const val SETUP_CHOOSE = 1
+const val SETUP_IMPORT = 2
+const val SETUP_CONFIGURED = 3
+
 @Entity(tableName = "provider")
 data class ProviderEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -54,7 +60,9 @@ data class ProviderEntity(
     @ColumnInfo(defaultValue = "") val skipLibraries: String = "",
     /** #149: added to catch-up start/stop times when the provider's archive runs off from its guide (minutes). */
     @ColumnInfo(defaultValue = "0") val catchUpOffsetMinutes: Int = 0,
+    @ColumnInfo(defaultValue = "0") val setupPhase: Int = SETUP_READY,
 ) {
+    @get:androidx.room.Ignore val setupPending: Boolean get() = setupPhase == SETUP_CHOOSE || setupPhase == SETUP_IMPORT
     fun loads(kind: org.imdtv.iptvtv.data.model.Kind) = kind.name !in contentOff.split(',')
 }
 

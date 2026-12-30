@@ -62,7 +62,10 @@ class AppContainer(context: Context) {
     val autoLibrary by lazy {
         org.imdtv.iptvtv.data.addons.AutoLibrary(tmdbClient, db.tmdbTitleDao(),
             rows = { k, ids -> if (k == org.imdtv.iptvtv.data.model.Kind.MOVIE) db.movieDao().titles(ids) else db.seriesDao().titles(ids) },
-            inUse = { k -> providerRepository.activeProviderId.first()?.let { providerRepository.inUse(it, k) } ?: emptyList() },
+            inUse = { k ->
+                val ids = providerRepository.activeProviderId.first()?.let { providerRepository.inUse(it, k) }.orEmpty()
+                if (ids.isEmpty()) emptyList() else db.categoryDao().visibleProviderIds(k, ids)
+            },
             prefs = appContext.getSharedPreferences("auto_library", Context.MODE_PRIVATE))
     }
     val prefs: DataStore<Preferences> by lazy {

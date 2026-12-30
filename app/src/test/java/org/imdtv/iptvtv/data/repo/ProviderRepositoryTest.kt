@@ -41,6 +41,19 @@ class ProviderRepositoryTest {
         afterSync = afterSync,
     )
 
+    @Test fun pendingProvidersAreExcludedUntilSetupFinishes() = runTest {
+        val r = repo()
+        val ready = r.add(provider("a", "http://a/e.xml"))
+        val pending = r.add(provider("b", "http://b/e.xml").copy(setupPhase = org.imdtv.iptvtv.data.db.SETUP_CHOOSE))
+        assertEquals(listOf(ready), r.inUse(ready, Kind.MOVIE))
+        assertEquals(listOf(ready), r.inUse(pending, Kind.MOVIE))
+        assertNull(r.syncIfStale(pending))
+        db.providerDao().setSetupPhase(pending, org.imdtv.iptvtv.data.db.SETUP_IMPORT)
+        assertEquals(listOf(ready), r.inUse(ready, Kind.LIVE))
+        r.finishSetup(pending)
+        assertEquals(listOf(pending, ready), r.inUse(pending, Kind.MOVIE))
+    }
+
     @Test fun syncSucceedsWhenAfterSyncThrows() = runTest {
         val r = repo(afterSync = { throw java.io.IOException("github down") })
         val p = r.add(provider("a", "http://a/e.xml"))

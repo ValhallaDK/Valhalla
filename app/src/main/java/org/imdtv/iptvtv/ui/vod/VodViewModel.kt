@@ -182,7 +182,18 @@ class VodViewModel(private val app: Application) : AndroidViewModel(app) {
         }.stateIn(viewModelScope, SharingStarted.Eagerly, Auto())
 
     // Fills the TMDB cache in the background (does nothing without a key, or with both switches off, or while a run goes).
-    init { viewModelScope.launch { val s = c.settings.settings.first(); c.autoLibrary.start(c.background, s.tmdbKey, s.vodAutoLibrary, s.vodTrending) } }
+    init {
+        viewModelScope.launch {
+            c.providerRepository.observeAll()
+                .map { rows -> rows.filter { !it.setupPending }.map { it.id }.toSet() }
+                .distinctUntilChanged().collect { ready ->
+                    if (ready.isNotEmpty()) {
+                        val s = c.settings.settings.first()
+                        c.autoLibrary.start(c.background, s.tmdbKey, s.vodAutoLibrary, s.vodTrending)
+                    }
+                }
+        }
+    }
 
     val categories: StateFlow<List<RailCategory>> = combine(providerId, kind) { p, k -> p to k }
         .flatMapLatest { (p, k) ->

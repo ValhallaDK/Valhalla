@@ -37,6 +37,24 @@ class CatalogueSyncTest {
     @Before fun setUp() { db = inMemoryDb(); sync = CatalogueSync(db) }
     @After fun tearDown() { db.close() }
 
+    @Test fun categoryDiscoveryPrecedesItemsAndPreservesSavedChoices() = runTest {
+        val p = db.insertTestProvider()
+        db.providerDao().setSetupPhase(p, org.imdtv.iptvtv.data.db.SETUP_CHOOSE)
+        val src = FakeSource(liveCats = listOf(live("1", "DK| Sport"), live("2", "UK| News")),
+            channels = listOf(channel("a", "A")))
+        assertTrue(sync.discoverSetupCategories(p, src) { it == Kind.LIVE })
+        assertEquals(0, db.channelDao().count(p))
+        val draft = db.categoryDao().allKinds(p).map { it.copy(hidden = it.remoteId != "1") }
+        CategoryRepository(db).saveSetup(p, draft, org.imdtv.iptvtv.data.db.SETUP_IMPORT)
+        // Another category discovered during the full import must not unexpectedly become visible.
+        src.liveCats = listOf(live("1", "DK| Sport"), live("2", "UK| News"), live("3", "US| Sports"))
+        sync.sync(p, src, loads = { it == Kind.LIVE })
+        assertFalse(liveCat(p, "1").hidden)
+        assertTrue(liveCat(p, "2").hidden)
+        assertTrue(liveCat(p, "3").hidden)
+        assertEquals(org.imdtv.iptvtv.data.db.SETUP_IMPORT, db.providerDao().get(p)!!.setupPhase)
+    }
+
     @Test fun stagesAreReportedInOrder() = kotlinx.coroutines.test.runTest {
         val p = db.insertTestProvider()
         val stages = ArrayList<SyncStage>()

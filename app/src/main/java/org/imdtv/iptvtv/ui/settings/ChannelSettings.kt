@@ -261,7 +261,7 @@ internal fun PageRows(pages: List<ChannelPage>, vm: SettingsViewModel, first: Fo
 private fun CategoryListPage(vm: SettingsViewModel, kind: Kind, first: FocusRequester, onClose: () -> Unit) {
     LaunchedEffect(kind) { vm.categoryKind.value = kind }
     val allRows by vm.categoryRows.collectAsState()
-    val rows = remember(allRows, kind) { allRows.filter { it.category.kind == kind } } // not the previous kind's list
+    val kindRows = remember(allRows, kind) { allRows.filter { it.category.kind == kind } } // not the previous kind's list
     /** Toggles pressed but not yet written back by the database: category id → hidden. */
     val pending = remember { androidx.compose.runtime.mutableStateMapOf<Long, Boolean>() }
     var moving by remember { mutableStateOf<Long?>(null) }
@@ -269,6 +269,7 @@ private fun CategoryListPage(vm: SettingsViewModel, kind: Kind, first: FocusRequ
     val activeProvider by vm.providerId.collectAsState()
     var selecting by remember(kind, activeProvider) { mutableStateOf(false) }
     var selected by remember(kind, activeProvider) { mutableStateOf(emptySet<Long>()) }
+    val rows = if (selecting) kindRows.filter { !(pending[it.category.id] ?: it.category.hidden) } else kindRows
     var saving by remember { mutableStateOf(false) }
     var saveFailed by remember { mutableStateOf(false) }
     val actionFocus = remember { FocusRequester() }
@@ -359,8 +360,8 @@ private fun CategoryListPage(vm: SettingsViewModel, kind: Kind, first: FocusRequ
         modifier = Modifier.weight(1f).onFocusChanged { if (!it.hasFocus && moving == null && !selecting) scope.launch { list.scrollToItem(0) } }
             // Keep the hold state on the list, not the lazy row (which may be recycled after a jump).
             .onPreviewKeyEvent { e ->
-                // From any category, Right takes the remote straight to the pinned action.
-                if (selecting && e.key == Key.DirectionRight) {
+                // Either horizontal arrow jumps directly to the pinned action, retaining the selected rows.
+                if (selecting && n > 0 && (e.key == Key.DirectionLeft || e.key == Key.DirectionRight)) {
                     if (e.type == KeyEventType.KeyDown) runCatching { actionFocus.requestFocus() }
                     return@onPreviewKeyEvent true
                 }
@@ -637,12 +638,22 @@ private fun ManageChannelsPage(vm: SettingsViewModel, first: FocusRequester, onC
 @Composable
 private fun LanguagesPage(vm: SettingsViewModel, first: FocusRequester) {
     val langs by vm.languages.collectAsState()
+    var showHidden by remember { mutableStateOf(false) }
+    val display = remember(langs, showHidden) {
+        if (showHidden) langs else langs.mapNotNull { l ->
+            l.copy(countries = l.countries.filter { it.shown }).takeIf { it.countries.isNotEmpty() }
+        }
+    }
     val s by vm.settings.collectAsState()
     Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         SwitchRow(stringResource(R.string.set_a_match_tv_language), stringResource(R.string.set_a_match_tv_language_expl, vm.tvLanguage),
             s.matchTvLanguage, Modifier.focusRequester(first).padding(bottom = 12.dp)) { vm.setMatchTvLanguage(it) }
         if (langs.isEmpty()) Text(stringResource(R.string.set_a_no_categories), fontSize = 15.sp, color = LocalTheme.current.colors.muted)
-        langs.forEach { l ->
+        if (langs.any { l -> l.countries.any { !it.shown } }) {
+            SwitchRow(stringResource(R.string.setup_show_hidden_countries), stringResource(R.string.setup_show_hidden_countries_expl),
+                showHidden) { showHidden = it }
+        }
+        display.forEach { l ->
             val shown = l.countries.count { it.shown }
             val value = when (shown) { l.countries.size -> stringResource(R.string.set_a_shown); 0 -> stringResource(R.string.set_a_hidden); else -> stringResource(R.string.set_a_partly) }
             val explanation = if (l.countries.size == 1) l.countries[0].label else pluralStringResource(R.plurals.set_a_n_countries, l.countries.size, l.countries.size)

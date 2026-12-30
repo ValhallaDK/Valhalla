@@ -3,7 +3,7 @@
     <string name="valhalla_category_select_many">Move multiple categories</string>
     <string name="valhalla_category_select_expl">Select several categories to move them to the top together.</string>
     <string name="valhalla_category_move_selected">Move selected to top</string>
-    <string name="valhalla_category_select_hint">OK: tick categories · Right: move action · Back: cancel</string>
+    <string name="valhalla_category_select_hint">OK: select · Left: move action · Back: cancel</string>
     <string name="valhalla_category_saving">Saving category order…</string>
     <string name="valhalla_category_save_failed">Could not save. Press OK to try again.</string>
     <string name="valhalla_category_order_note">Alphabetical or country priority sorting can override the manual order in the guide.</string>

@@ -17,13 +17,15 @@ class CategoryRepository(private val db: AppDatabase) {
 
     /** Initial playlist organisation. Apply only visibility and order to the live database rows,
      * preserving metadata, parental locks, and categories belonging to any other playlist. */
-    suspend fun saveSetup(providerId: Long, draft: List<org.imdtv.iptvtv.data.db.CategoryEntity>) = db.withTransaction {
+    suspend fun saveSetup(providerId: Long, draft: List<org.imdtv.iptvtv.data.db.CategoryEntity>, nextPhase: Int? = null) = db.withTransaction {
         val choices = draft.filter { it.providerId == providerId }.associateBy { it.id }
         val changed = db.categoryDao().allKinds(providerId).mapNotNull { current ->
             val choice = choices[current.id]?.takeIf { it.kind == current.kind && it.remoteId == current.remoteId } ?: return@mapNotNull null
             current.copy(hidden = choice.hidden, sortOrder = choice.sortOrder).takeIf { it != current }
         }
         if (changed.isNotEmpty()) db.categoryDao().update(changed)
+        // The visibility and the setup gate change in the same durable transaction.
+        if (nextPhase != null) db.providerDao().setSetupPhase(providerId, nextPhase)
     }
 
     /** Moves by [delta] places within the provider and kind, clamped at the ends. */

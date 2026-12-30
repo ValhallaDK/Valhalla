@@ -18,7 +18,7 @@
     <string name="setup_move_down">Down</string>
     <string name="setup_move_bottom">Bottom</string>
     <string name="setup_az">A–Z</string>
-    <string name="setup_sort_hint">Select one or more categories, then move them. Selected: %1$d</string>
+    <string name="setup_sort_hint">OK: select · Left: Move to top · Selected: %1$d</string>
     <string name="setup_visibility_hint">Visible: %1$d of %2$d categories in this filter. Select a row to show or hide it.</string>
     <string name="setup_no_categories">No categories in this filter</string>
     <string name="setup_hidden">Hidden</string>
@@ -27,4 +27,10 @@
     <string name="setup_country_top">Move country to top</string>
     <string name="setup_auto_sort_notice">Automatic TV category sorting overrides custom order. Turning it off applies to all playlists.</string>
     <string name="setup_use_manual">Use saved order</string>
+    <string name="setup_discover_title">Discovering countries and categories</string>
+    <string name="setup_discover_expl">Choose your content before the full catalogue, TV guide and metadata are loaded.</string>
+    <string name="setup_loading_selected_expl">TV guide and metadata wait until your choices are saved and the playlist is ready.</string>
+    <string name="setup_guide_wait">After category setup</string>
+    <string name="setup_show_hidden_countries">Show hidden countries</string>
+    <string name="setup_show_hidden_countries_expl">Show countries and languages you previously hid so you can enable them again.</string>
 </resources>

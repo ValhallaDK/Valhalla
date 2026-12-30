@@ -36,6 +36,9 @@ class EpgRefreshWorker(context: Context, params: WorkerParameters) : CoroutineWo
     // the same generation, doubling every programme and the time (#76).
     override suspend fun doWork(): Result = System.currentTimeMillis().let { queued ->
         org.imdtv.iptvtv.data.repo.HeavyDataWork.withLock {
+            val c = (applicationContext as IptvApp).container
+            if (c.db.providerDao().all().none { !it.setupPending && it.loads(org.imdtv.iptvtv.data.model.Kind.LIVE) })
+                return@withLock Result.success()
             // Like the catalogue sync, a big EPG must be allowed to finish instead of restarting every 10 minutes.
             // Android may refuse a background foreground-service start; preserve the normal worker as a fallback.
             runCatching { setForeground(getForegroundInfo()) }.onFailure {
@@ -84,7 +87,7 @@ class EpgRefreshWorker(context: Context, params: WorkerParameters) : CoroutineWo
         if (firstStart == null) starts.edit().putLong(id.toString(), started).apply()
         Log.i(EpgImporter.TAG, "Guide refresh started (attempt ${runAttemptCount + 1}${if (overdueOnly) ", overdue guides" else ""})")
         // The active playlist first: it's the guide on screen.
-        for (p in c.db.providerDao().all().filter { it.enabled || it.id == active }.sortedBy { it.id != active }) { // #182: switched off, no update
+        for (p in c.db.providerDao().all().filter { !it.setupPending && (it.enabled || it.id == active) }.sortedBy { it.id != active }) { // #182: switched off, no update
             if (p.type.mediaServer) {
                 // No live channels. 0.7.0 could make Plex active, which gave it open-source guide files to import: drop them.
                 c.db.epgDao().sources(p.id).forEach { s ->

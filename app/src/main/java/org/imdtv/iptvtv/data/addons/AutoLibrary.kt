@@ -48,7 +48,9 @@ class AutoLibrary(
     /** One whole run. A refused key or no network ends it; "too many requests" waits a minute and goes on. */
     suspend fun runOnce(key: String, kinds: List<Kind>, library: Boolean, trending: Boolean) {
         try {
-            for (k in kinds) {
+            // No genre, trending or title request before at least one configured playlist can supply that kind.
+            val readyKinds = kinds.filter { inUse(it).isNotEmpty() }
+            for (k in readyKinds) {
                 val series = k == Kind.SERIES
                 if (library && _names.value[k].isNullOrEmpty()) _names.value = _names.value + (k to call { client.genres(key, series, language()) })
                 if (trending && now() - (prefs?.getLong("trending_at_$k", 0) ?: lastTrending[k] ?: 0) > TRENDING_MS) {
@@ -58,7 +60,7 @@ class AutoLibrary(
                 }
             }
             if (!library) return
-            for (k in kinds) {
+            for (k in readyKinds) {
                 val series = k == Kind.SERIES
                 if (now() - (prefs?.getLong("lists_at_$k", 0) ?: lastLists[k] ?: 0) > LISTS_MS) {
                     for (g in _names.value[k].orEmpty().keys) {
@@ -67,7 +69,7 @@ class AutoLibrary(
                     lastLists[k] = now(); prefs?.edit()?.putLong("lists_at_$k", now())?.apply()
                 }
             }
-            for (k in kinds) lookUpTheRest(key, k)
+            for (k in readyKinds) lookUpTheRest(key, k)
         } catch (e: TmdbRefused) {
             Log.i("IptvTmdb", "Automatic library stopped: ${e.status}")
         } catch (e: java.io.IOException) {
@@ -80,11 +82,13 @@ class AutoLibrary(
 
     private suspend fun lookUpTheRest(key: String, k: Kind) {
         val series = k == Kind.SERIES
+        val providers = inUse(k)
+        if (providers.isEmpty()) return
         val have = titles.keys().toHashSet()
         val haveName = have.mapTo(HashSet()) { it.substringBeforeLast('|') }
         val batch = ArrayList<TmdbTitleEntity>()
         suspend fun flush() { if (batch.isNotEmpty()) { titles.put(batch.toList()); batch.clear(); _version.value++ } }
-        for (r in rows(k, inUse(k))) {
+        for (r in rows(k, providers)) {
             val t = tmdbKey(series, r.name, r.year) ?: continue
             // A title the library gives no year matches a listed one by name (as the categories do).
             if (t in have || (t.endsWith('|') && t.dropLast(1) in haveName)) continue

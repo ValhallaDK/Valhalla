@@ -59,6 +59,7 @@ abstract class ProviderDao {
     @Query("UPDATE provider SET categoryStrip = :s WHERE id = :id") abstract suspend fun setCategoryStrip(id: Long, s: String)
     @Query("UPDATE provider SET contentOff = :s WHERE id = :id") abstract suspend fun setContentOff(id: Long, s: String)
     @Query("UPDATE provider SET enabled = :on WHERE id = :id") abstract suspend fun setEnabled(id: Long, on: Boolean)
+    @Query("UPDATE provider SET setupPhase = :phase WHERE id = :id") abstract suspend fun setSetupPhase(id: Long, phase: Int)
     @Query("UPDATE provider SET lastSync = :t WHERE id = :id") abstract suspend fun setLastSync(id: Long, t: Long)
     @Query("UPDATE provider SET maxConnections = :n WHERE id = :id") abstract suspend fun setMaxConnections(id: Long, n: Int?)
 
@@ -110,6 +111,9 @@ abstract class CategoryDao {
     @Query("""SELECT c.country AS country, COUNT(ch.id) AS channels, MIN(c.hidden) AS hidden FROM category c LEFT JOIN channel ch ON ch.categoryId = c.id
            WHERE c.providerId = :providerId GROUP BY c.country""")
     abstract suspend fun countryCounts(providerId: Long): List<CountryCount>
+    /** Auto-library only works on playlists with a visible, unlocked category for the requested kind. */
+    @Query("SELECT DISTINCT providerId FROM category WHERE kind = :kind AND hidden = 0 AND locked = 0 AND providerId IN (:ids)")
+    abstract suspend fun visibleProviderIds(kind: Kind, ids: List<Long>): List<Long>
     /** Countries of every playlist's live categories. */
     @Query("SELECT DISTINCT country FROM category WHERE kind = 'LIVE' AND country IS NOT NULL AND (:includeHidden OR hidden = 0)")
     abstract suspend fun liveCountries(includeHidden: Boolean): List<String>
@@ -394,6 +398,7 @@ abstract class MovieDao {
     @Update(entity = MovieEntity::class) abstract suspend fun updateFromProvider(list: List<MovieFromProvider>)
     @Query("SELECT * FROM movie WHERE providerId = :providerId")
     abstract suspend fun byProvider(providerId: Long): List<MovieEntity>
+    @Query("SELECT COUNT(*) FROM movie WHERE providerId = :providerId") abstract suspend fun count(providerId: Long): Int
     /** Sync reads only the provider-owned fields, without loading user configuration or unrelated columns. */
     @Query("SELECT remoteId, id, name, poster, year, rating, streamUrl, categoryId, addedAt FROM movie WHERE providerId = :providerId")
     abstract suspend fun syncRows(providerId: Long): List<MovieSyncRow>
@@ -447,6 +452,7 @@ abstract class SeriesDao {
     @Update(entity = SeriesEntity::class) abstract suspend fun updateFromProvider(list: List<SeriesFromProvider>)
     @Query("SELECT * FROM series WHERE providerId = :providerId")
     abstract suspend fun byProvider(providerId: Long): List<SeriesEntity>
+    @Query("SELECT COUNT(*) FROM series WHERE providerId = :providerId") abstract suspend fun count(providerId: Long): Int
     /** Sync reads only the provider-owned fields, without loading user configuration or unrelated columns. */
     @Query("SELECT remoteId, id, name, poster, year, rating, categoryId, addedAt FROM series WHERE providerId = :providerId")
     abstract suspend fun syncRows(providerId: Long): List<SeriesSyncRow>

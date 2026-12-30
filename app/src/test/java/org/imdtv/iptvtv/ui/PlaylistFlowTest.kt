@@ -133,11 +133,11 @@ class PlaylistFlowTest {
         show { CategorySetupScreen(FormState(setupCategories = rows), { result = it }, {}) }
         rule.onNodeWithText("Category 2").performClick()
         rule.onNodeWithText("Sort categories").performClick()
-        rule.onNodeWithText("Category 2").performClick()
+        rule.onNodeWithText("Category 2").assertDoesNotExist()
         rule.onNodeWithText("Category 3").performClick()
         rule.onNodeWithText("Move to top").performClick()
         rule.onNodeWithText("Save and continue").performClick()
-        assertEquals(listOf(2L, 3L, 1L), result!!.map { it.id })
+        assertEquals(listOf(3L, 1L, 2L), result!!.map { it.id })
         assertEquals(listOf(2L), result!!.filter { it.hidden }.map { it.id })
     }
 

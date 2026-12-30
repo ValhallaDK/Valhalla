@@ -161,10 +161,7 @@ fun WelcomeScreen(phoneForm: @Composable (Modifier) -> Unit, onRemote: () -> Uni
 
 /** A playlist being added or imported again. Back is as the button. */
 @Composable
-fun LoadingScreen(state: FormState, onLeave: () -> Unit) = LoadingScreen(state, onLeave, null)
-
-@Composable
-fun LoadingScreen(state: FormState, onLeave: () -> Unit, onWatchNow: (() -> Unit)?) {
+fun LoadingScreen(state: FormState, onLeave: () -> Unit) {
     val load = state.load ?: return
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { withFrameNanos { }; runCatching { first.requestFocus() } }
@@ -183,13 +180,20 @@ fun LoadingScreen(state: FormState, onLeave: () -> Unit, onWatchNow: (() -> Unit
     Column(Modifier.fillMaxSize().padding(EDGE).padding(top = 36.dp)) {
         val finding = state.result != null // the playlist is added
         Heading(when {
+            state.discoveringCategories -> stringResource(R.string.setup_discover_title)
             finding || state.job == FormJob.ADD -> stringResource(R.string.pl_loading_title)
             state.job == FormJob.EDIT -> stringResource(R.string.pl_updating_title, state.name)
             state.job == FormJob.RESTORE -> stringResource(R.string.pl_restoring_title, state.name)
             else -> stringResource(R.string.pl_copying_title, state.name)
-        }.trim(), if (finding) state.name else stringResource(R.string.pl_loading_expl))
+        }.trim(), when {
+            state.discoveringCategories -> stringResource(R.string.setup_discover_expl)
+            state.job == FormJob.ADD -> stringResource(R.string.setup_loading_selected_expl)
+            finding -> state.name
+            else -> stringResource(R.string.pl_loading_expl)
+        })
         Column(Modifier.padding(vertical = 26.dp).width(560.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            load.steps.forEach { s ->
+            if (state.discoveringCategories) LoadLine(stringResource(R.string.setup_discover_title), null, running = true, done = false)
+            else load.steps.forEach { s ->
                 val value = when {
                     s.count != null -> count(s.count)
                     s.finished || s.startedAt == null -> null
@@ -204,17 +208,11 @@ fun LoadingScreen(state: FormState, onLeave: () -> Unit, onWatchNow: (() -> Unit
                     LoadRow.SERIES -> R.string.pl_series
                 }), value, running = s.startedAt != null && !s.finished, done = s.finished)
             }
-            if (state.guide && !finding) LoadLine(stringResource(R.string.pl_guide), stringResource(R.string.pl_background), running = false, done = false)
+            if (state.guide && !finding && !state.discoveringCategories) LoadLine(stringResource(R.string.pl_guide),
+                stringResource(if (state.job == FormJob.ADD) R.string.setup_guide_wait else R.string.pl_background), running = false, done = false)
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             PillButton(stringResource(when { finding -> R.string.set_b_skip; state.job == FormJob.EDIT -> R.string.pl_continue_background; else -> R.string.set_b_cancel }), Modifier.focusRequester(first), leave)
-            if (state.canWatchDuringImport && onWatchNow != null) {
-                PillButton(stringResource(R.string.pl_watch_now), onClick = onWatchNow)
-            }
-        }
-        if (state.canWatchDuringImport && onWatchNow != null) {
-            Text(stringResource(R.string.pl_watch_now_expl), color = LocalTheme.current.colors.muted, fontSize = 14.sp,
-                modifier = Modifier.padding(top = 8.dp))
         }
     }
 }

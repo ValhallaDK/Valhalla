@@ -26,18 +26,15 @@ class LoadStateTest {
         assertTrue(s.steps.none { it.row == LoadRow.SERIES }) // switched off for this playlist
     }
 
-    @Test fun watchNowRequiresAStoredNonEmptyLiveCatalogue() {
+    @Test fun loadingLiveChannelsDoesNotImplyTheSetupHasFinished() {
         val starting = FormState(busy = true, providerId = 12L, load = LoadState.of())
-        assertFalse(starting.canWatchDuringImport)
+        assertNull(starting.result)
         val saving = starting.copy(load = starting.load!!.after(SyncStage.Loading(Kind.LIVE, 1, 2), 1))
-        assertFalse(saving.canWatchDuringImport)
+        assertNull(saving.setupCategories)
         val ready = saving.copy(load = saving.load!!.after(SyncStage.Loaded(Kind.LIVE, 2), 2))
-        assertTrue(ready.canWatchDuringImport)
-        assertFalse(ready.copy(providerId = null).canWatchDuringImport)
-        assertFalse(ready.copy(job = FormJob.EDIT).canWatchDuringImport)
-        assertFalse(ready.copy(busy = false).canWatchDuringImport)
-        assertFalse(saving.copy(load = saving.load!!.after(SyncStage.Loaded(Kind.LIVE, 0), 2)).canWatchDuringImport)
-        assertFalse(saving.copy(load = saving.load!!.after(SyncStage.Loaded(Kind.LIVE, null), 2)).canWatchDuringImport)
+        assertTrue(ready.load!!.liveReady)
+        assertNull(ready.result)
+        assertTrue(ready.busy)
     }
 
     @Test fun theImportHasOnlyCatalogueSteps() = assertEquals(listOf(LoadRow.CONNECT, LoadRow.CHANNELS, LoadRow.MOVIES, LoadRow.SERIES), LoadState.of().steps.map { it.row })

@@ -67,6 +67,7 @@ jobs:
           path: |
             app/build/reports/tests/testDebugUnitTest/
             app/build/test-results/testDebugUnitTest/TEST-*.xml
+            app/schemas/org.imdtv.iptvtv.data.db.AppDatabase/36.json
             ${{ runner.temp }}/unit-tests-*.log
           if-no-files-found: ignore
       - name: Assemble debug APK

@@ -30,6 +30,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -75,19 +80,20 @@ fun CategorySetupScreen(state: FormState, onSave: (List<CategoryEntity>) -> Unit
     val other = stringResource(R.string.pl_other)
     val allCountries = stringResource(R.string.setup_all_countries)
     val rows = remember(draft, kind) { draft.filter { it.kind == kind } }
-    val filtered = remember(rows, country) { rows.filter { country.all || it.country == country.code } }
+    val filtered = remember(rows, country, sortMode) { rows.filter { (country.all || it.country == country.code) && (!sortMode || !it.hidden) } }
     val scopeIds = remember(filtered) { filtered.mapTo(HashSet()) { it.id } }
-    val countryOptions = remember(rows, locale) {
-        rows.map { it.country }.distinct().sortedBy { setupCountryName(it, locale, other) }
+    val countryOptions = remember(rows, locale, sortMode) {
+        rows.filter { !sortMode || !it.hidden }.map { it.country }.distinct().sortedBy { setupCountryName(it, locale, other) }
     }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val saveFocus = remember { FocusRequester() }
     val countryFocus = remember { FocusRequester() }
+    val moveTopFocus = remember { FocusRequester() }
 
     fun move(action: SetupMove) {
         draft = moveSetupCategories(draft, kind, selected, action)
-        val newRows = draft.filter { it.kind == kind && (country.all || it.country == country.code) }
+        val newRows = draft.filter { it.kind == kind && !it.hidden && (country.all || it.country == country.code) }
         val index = newRows.indexOfFirst { it.id in selected }
         if (index >= 0) scope.launch { listState.scrollToItem(index) }
     }
@@ -124,12 +130,12 @@ fun CategorySetupScreen(state: FormState, onSave: (List<CategoryEntity>) -> Unit
                 if (!country.all) PillButton(stringResource(R.string.setup_country_top)) {
                     draft = moveSetupCategories(draft, kind, scopeIds, SetupMove.TOP)
                 }
-                PillButton(stringResource(R.string.setup_sort_mode)) { sortMode = true; selected = emptySet() }
+                PillButton(stringResource(R.string.setup_sort_mode)) { sortMode = true; selected = emptySet(); if (filtered.none { !it.hidden }) country = SetupCountry() }
             } else {
                 PillButton(stringResource(R.string.setup_visibility_mode)) { sortMode = false; selected = emptySet() }
                 PillButton(stringResource(R.string.setup_select_filtered)) { selected = selected + scopeIds }
                 PillButton(stringResource(R.string.pl_select_none)) { selected = emptySet() }
-                PillButton(stringResource(R.string.setup_move_top)) { move(SetupMove.TOP) }
+                PillButton(stringResource(R.string.setup_move_top), Modifier.focusRequester(moveTopFocus)) { move(SetupMove.TOP) }
                 PillButton(stringResource(R.string.setup_move_up)) { move(SetupMove.UP) }
                 PillButton(stringResource(R.string.setup_move_down)) { move(SetupMove.DOWN) }
                 PillButton(stringResource(R.string.setup_move_bottom)) { move(SetupMove.BOTTOM) }
@@ -149,7 +155,12 @@ fun CategorySetupScreen(state: FormState, onSave: (List<CategoryEntity>) -> Unit
             else stringResource(R.string.setup_visibility_hint, filtered.count { !it.hidden }, filtered.size),
             color = colors.muted, fontSize = 13.sp, modifier = Modifier.padding(vertical = 8.dp))
         if (filtered.isEmpty()) Text(stringResource(R.string.setup_no_categories), color = colors.muted, fontSize = 15.sp)
-        LazyColumn(Modifier.weight(1f).fillMaxWidth(), state = listState, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        LazyColumn(Modifier.weight(1f).fillMaxWidth().onPreviewKeyEvent { e ->
+            if (sortMode && selected.isNotEmpty() && (e.key == Key.DirectionLeft || e.key == Key.DirectionRight)) {
+                if (e.type == KeyEventType.KeyDown) runCatching { moveTopFocus.requestFocus() }
+                true
+            } else false
+        }, state = listState, verticalArrangement = Arrangement.spacedBy(4.dp)) {
             items(filtered, key = { it.id }) { c ->
                 val marked = c.id in selected
                 FocusBox(onClick = {
