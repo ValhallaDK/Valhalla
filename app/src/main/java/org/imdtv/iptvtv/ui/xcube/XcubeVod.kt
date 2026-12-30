@@ -25,7 +25,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
@@ -65,16 +65,16 @@ private val CARD_TEXT = Color(0xFF1A3A0E)
 @Composable
 /** [onUsePlaylist]: OK on a category of another playlist; switch to that playlist (its grid opens when loaded). */
 fun XcubeVod(vm: VodViewModel, card: XcubeCard, onOpen: (VodItem) -> Unit, onUsePlaylist: (org.imdtv.iptvtv.data.db.CategoryEntity) -> Unit = {}) {
-    val others by vm.otherPlaylists.collectAsState()
-    val expanded by vm.expandedPlaylists.collectAsState()
-    val cats by vm.categories.collectAsState()
-    val selected by vm.gridCategory.collectAsState()
-    val grid by vm.grid.collectAsState()
-    val focused by vm.focused.collectAsState()
-    val details by vm.details.collectAsState()
-    val query by vm.query.collectAsState()
-    val matches by vm.matches.collectAsState()
-    val kind by vm.kind.collectAsState()
+    val others by vm.otherPlaylists.collectAsStateWithLifecycle()
+    val expanded by vm.expandedPlaylists.collectAsStateWithLifecycle()
+    val cats by vm.categories.collectAsStateWithLifecycle()
+    val selected by vm.gridCategory.collectAsStateWithLifecycle()
+    val grid by vm.grid.collectAsStateWithLifecycle()
+    val focused by vm.focused.collectAsStateWithLifecycle()
+    val details by vm.details.collectAsStateWithLifecycle()
+    val query by vm.query.collectAsStateWithLifecycle()
+    val matches by vm.matches.collectAsStateWithLifecycle()
+    val kind by vm.kind.collectAsStateWithLifecycle()
     LaunchedEffect(kind) { vm.warmSearch() }
     val shown = matches ?: grid
     // Start on the first category, also after Movies ↔ Series (setKind clears it); the detail page keeps the one picked.
@@ -85,7 +85,7 @@ fun XcubeVod(vm: VodViewModel, card: XcubeCard, onOpen: (VodItem) -> Unit, onUse
     val item = focused?.takeIf { f -> shown.any { it.id == f.id } } ?: shown.firstOrNull()
     val d = item?.let { details[it.detailKey] }
     val localized = rememberDanishVodMetadata(vm, item)
-    LaunchedEffect(item?.detailKey) { item?.let(vm::loadDetail) }
+    LaunchedEffect(item?.detailKey) { item?.let { kotlinx.coroutines.delay(500); vm.loadDetail(it) } }
     // Back from the detail page lands on the poster that was opened.
     val restoreId = remember { focused?.id.takeUnless { card.arrivedBySwitch } } // switched to: the card keeps focus
     val restore = remember { FocusRequester() }
