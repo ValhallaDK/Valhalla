@@ -377,4 +377,28 @@ class CatalogueSyncTest {
         assertNull(db.providerDao().get(id))
         assertNull(repo.activeProviderId.first())
     }
+
+    @Test fun multiBatchSyncPreservesUserFieldsAndDeduplicatesAcrossBatches() = runTest {
+        val p = db.insertTestProvider()
+        val rows = (1..4100).map { channel("$it", "Channel $it") }
+        val src = FakeSource(liveCats = listOf(live("5", "DK")), channels = rows + rows.first())
+        val progress = mutableListOf<Int?>()
+        val first = sync.sync(p, src, loads = { it == Kind.LIVE }, onStage = {
+            if (it is SyncStage.Loading && it.kind == Kind.LIVE && it.done != null) progress += it.done
+        })
+        assertEquals(4100, first.channels)
+        assertEquals(listOf(2000, 4000, 4100), progress)
+        val old = chan(p, "4001")!!
+        db.channelDao().setCustomName(old.id, "My channel")
+        db.channelDao().setHidden(old.id, true)
+        src.channels = rows.drop(1).map { if (it.remoteId == "4001") it.copy(name = "Renamed") else it }
+        val second = sync.sync(p, src, loads = { it == Kind.LIVE })
+        assertEquals(4099, second.channels)
+        val updated = chan(p, "4001")!!
+        assertEquals(old.id, updated.id)
+        assertEquals("Renamed", updated.name)
+        assertEquals("My channel", updated.customName)
+        assertTrue(updated.hidden)
+        assertNull(chan(p, "1"))
+    }
 }

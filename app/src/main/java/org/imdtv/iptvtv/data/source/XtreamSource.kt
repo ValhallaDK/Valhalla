@@ -2,6 +2,12 @@ package org.imdtv.iptvtv.data.source
 
 import org.imdtv.iptvtv.R
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.serialization.json.DecodeSequenceMode
+import kotlinx.serialization.json.decodeToSequence
+import kotlinx.serialization.json.JsonNull
+import org.imdtv.iptvtv.data.epg.withCancellableResponse
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -12,7 +18,6 @@ import kotlinx.serialization.DeserializationStrategy
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.json.decodeFromStream
 import okio.BufferedSource
-import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -61,7 +66,7 @@ class XtreamSource(
         withBody(action, *params) { it.readUtf8() }
 
     /** Runs [read] on the response body stream, so large lists are decoded without a full String copy. */
-    private suspend fun <T> withBody(action: String?, vararg params: Pair<String, String>, read: (BufferedSource) -> T): T =
+    private suspend fun <T> withBody(action: String?, vararg params: Pair<String, String>, read: suspend (BufferedSource) -> T): T =
         withContext(Dispatchers.IO) {
             val url = "$base/player_api.php".toHttpUrl().newBuilder()
                 .addQueryParameter("username", username)
@@ -71,7 +76,7 @@ class XtreamSource(
                     params.forEach { (k, v) -> addQueryParameter(k, v) }
                 }.build()
             val req = Request.Builder().url(url).apply { userAgent?.let { header("User-Agent", it) } }.build()
-            http.newCall(req).execute().use { resp ->
+            http.newCall(req).withCancellableResponse { resp ->
                 if (resp.code == 401 || resp.code == 403) {
                     throw XtreamAuthException("Login rejected by server (HTTP ${resp.code})", R.string.set_b_xt_rejected, listOf(resp.code))
                 }
@@ -128,18 +133,34 @@ class XtreamSource(
         return json.decodeFromString(strategy, get(action, *params))
     }
 
-    /** List endpoints sometimes return `{}` or `null` instead of `[]`. */
+    /** Convert each JSON item as it arrives; never retain a second full catalogue of wire objects. */
     @OptIn(ExperimentalSerializationApi::class)
-    private suspend fun <T> list(action: String, item: kotlinx.serialization.KSerializer<T>, vararg params: Pair<String, String>): List<T> {
+    private suspend fun <T, R : Any> mappedList(action: String, item: kotlinx.serialization.KSerializer<T>,
+        vararg params: Pair<String, String>, convert: (T) -> R?): List<R> {
         ensureAuth()
         return withBody(action, *params) { body ->
-            if (firstNonBlankByte(body) == '['.code.toByte()) {
-                json.decodeFromStream(ListSerializer(item), body.inputStream())
-            } else {
-                emptyList()
+            val first = firstNonBlankByte(body)
+            if (first != '['.code.toByte()) {
+                // Older panels legitimately send {} or null for an unavailable kind. Do not treat
+                // an error object, an empty/truncated response, or arbitrary data as a successful empty catalogue.
+                val value = json.decodeFromStream(JsonElement.serializer(), body.inputStream())
+                if (value == JsonNull || value is JsonObject && value.isEmpty()) return@withBody emptyList()
+                throw IOException("Xtream catalogue response was not a list")
             }
+            val context = currentCoroutineContext()
+            val out = ArrayList<R>()
+            var read = 0
+            for (row in json.decodeToSequence(body.inputStream(), item, DecodeSequenceMode.ARRAY_WRAPPED)) {
+                if (read++ % 256 == 0) context.ensureActive()
+                convert(row)?.let(out::add)
+            }
+            context.ensureActive()
+            out
         }
     }
+
+    private suspend fun <T : Any> list(action: String, item: kotlinx.serialization.KSerializer<T>, vararg params: Pair<String, String>): List<T> =
+        mappedList(action, item, *params) { it }
 
     /** Peeks past leading whitespace without consuming the body. */
     private fun firstNonBlankByte(body: BufferedSource): Byte? {
@@ -164,46 +185,48 @@ class XtreamSource(
 
     private val liveExt get() = if (streamFormat == StreamFormat.HLS) "m3u8" else "ts"
 
-    override suspend fun liveChannels() =
-        list("get_live_streams", XLiveStream.serializer()).let { it + leftOut(it) }.also { all ->
-            val archive = all.filter { it.tvArchive == 1 }
-            android.util.Log.i("Xtream", "${all.size} live channels, ${archive.size} with catch-up (${archive.count { (it.tvArchiveDuration ?: 0) <= 0 }} without a length)")
-        }.mapNotNull { s ->
-            val id = s.streamId ?: return@mapNotNull null
-            Channel(
-                remoteId = id,
-                categoryRemoteId = s.categoryId,
-                name = s.name ?: id,
-                logo = s.streamIcon,
-                number = s.num,
-                tvgId = s.epgChannelId,
-                streamUrl = streamUrl("live", "$id.$liveExt"),
-                // Archive on with no length (#75): offered for a week, as for an M3U channel that doesn't say.
-                archiveDays = if (s.tvArchive == 1) s.tvArchiveDuration?.takeIf { it > 0 } ?: 7 else null,
-            )
-        }
+    private fun XLiveStream.toChannel(category: String? = null): Channel? {
+        val id = streamId ?: return null
+        return Channel(
+            remoteId = id,
+            categoryRemoteId = categoryId ?: category,
+            name = name ?: id,
+            logo = streamIcon,
+            number = num,
+            tvgId = epgChannelId,
+            streamUrl = streamUrl("live", "$id.$liveExt"),
+            archiveDays = if (tvArchive == 1) tvArchiveDuration?.takeIf { it > 0 } ?: 7 else null,
+        )
+    }
+
+    override suspend fun liveChannels(): List<Channel> {
+        val all = mappedList("get_live_streams", XLiveStream.serializer()) { it.toChannel() }
+        val extra = leftOut(all)
+        val result = if (extra.isEmpty()) all else all + extra
+        android.util.Log.i("Xtream", "${result.size} live channels, ${result.count { it.archiveDays != null }} with catch-up")
+        return result
+    }
 
     /**
      * Some panels leave a category's channels (often adult ones) out of the full list and only give them when asked for
      * that category (email 11 Dec: "For Adults", 0 channels here, full in other players). Each empty category is asked once.
      */
-    private suspend fun leftOut(all: List<XLiveStream>): List<XLiveStream> {
-        val have = all.mapNotNullTo(HashSet()) { it.categoryId }
-        val seen = all.mapNotNullTo(HashSet()) { it.streamId }
+    private suspend fun leftOut(all: List<Channel>): List<Channel> {
+        val have = all.mapNotNullTo(HashSet()) { it.categoryRemoteId }
+        val seen = all.mapTo(HashSet()) { it.remoteId }
         // shortcut: at most 40 empty categories asked, so a panel full of empty ones isn't hit hundreds of times; raise if one needs more.
         val categories = fetchedLiveCategories ?: try { liveCategories() }
             catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { emptyList() }
         val empty = categories.map { it.remoteId }.filter { it !in have }.take(40)
-        suspend fun fetch(id: String) = list("get_live_streams", XLiveStream.serializer(), "category_id" to id)
-            .map { if (it.categoryId == null) it.copy(categoryId = id) else it }
-        suspend fun tryFetch(id: String): List<XLiveStream>? =
+        suspend fun fetch(id: String) = mappedList("get_live_streams", XLiveStream.serializer(), "category_id" to id) { it.toChannel(id) }
+        suspend fun tryFetch(id: String): List<Channel>? =
             try { fetch(id) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { null }
         // Keep concurrency small (two metadata requests, not video streams). Some panels reject concurrent
         // requests, so retry failed requests sequentially rather than silently dropping their channels.
         return empty.chunked(2).flatMap { ids ->
             val rows = coroutineScope { ids.map { id -> async { tryFetch(id) } }.awaitAll() }
             ids.zip(rows).flatMap { (id, result) -> result ?: tryFetch(id).orEmpty() }
-        }.filter { it.streamId != null && seen.add(it.streamId) }
+        }.filter { seen.add(it.remoteId) }
             .also { if (it.isNotEmpty()) android.util.Log.i("Xtream", "${it.size} live channels only given per category (${empty.size} asked)") }
     }
 
@@ -224,7 +247,7 @@ class XtreamSource(
         )
     }
 
-    override suspend fun movies() = list("get_vod_streams", XVodStream.serializer()).mapNotNull { it.toMovie() }
+    override suspend fun movies() = mappedList("get_vod_streams", XVodStream.serializer()) { it.toMovie() }
 
     override suspend fun movieDetail(id: String): MovieDetail {
         val r = call("get_vod_info", XVodInfo.serializer(), "vod_id" to id)
@@ -251,8 +274,8 @@ class XtreamSource(
     }
 
     override suspend fun series() =
-        list("get_series", XSeries.serializer()).mapNotNull { s ->
-            val id = s.seriesId ?: return@mapNotNull null
+        mappedList("get_series", XSeries.serializer()) { s ->
+            val id = s.seriesId ?: return@mappedList null
             Series(id, s.categoryId, s.name ?: id, s.cover, yearOf(s.releaseDate), s.rating, unixMs(s.lastModified))
         }
 

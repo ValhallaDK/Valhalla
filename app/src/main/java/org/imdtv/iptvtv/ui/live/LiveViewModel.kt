@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.distinctUntilChangedBy
@@ -177,8 +178,9 @@ class LiveViewModel(app: Application) : AndroidViewModel(app) {
         .distinctUntilChangedBy { (p, e, by) -> Triple(p, e?.key, by) }
         .flatMapLatest { (p, e, by) ->
             if (e == null) flowOf(null to emptyList())
-            else combine(railRepo.channels(p, e), hideHeaders, strip) { list, hide, s ->
-                e.key to ChannelSort.sorted(if (hide) list.filterNot { isHeaderChannel(it.name) } else list, by, s).distinctBy { it.id }
+            else combine(railRepo.channels(p, e).distinctUntilChanged().conflate(), hideHeaders, strip) { list, hide, s ->
+                val shown = (if (hide) list.filterNot { isHeaderChannel(it.name) } else list).distinctBy { it.id }
+                e.key to ChannelSort.sorted(shown, by, s)
             }
         }
         .flowOn(kotlinx.coroutines.Dispatchers.Default) // filtering and sorting a very large category must not block focus/scroll
@@ -313,16 +315,6 @@ class LiveViewModel(app: Application) : AndroidViewModel(app) {
     var xmb by androidx.compose.runtime.mutableStateOf(org.imdtv.iptvtv.ui.xmb.XmbState())
     /** Gamestation has opened at the playing channel once (or the user moved first). */
     var xmbRestored = false
-
-    // The channel search index (2 s on a Chromecast for 47k names) builds in the background once the guide is up, so the
-    // first SportsHub lookup or search doesn't wait for it.
-    init {
-        viewModelScope.launch {
-            val p = provider.filterNotNull().first()
-            kotlinx.coroutines.delay(45_000)
-            c.search.warm(p.id, strip.value, listOf(org.imdtv.iptvtv.data.model.Kind.LIVE))
-        }
-    }
 
     init {
         viewModelScope.launch {
@@ -533,6 +525,7 @@ class LiveViewModel(app: Application) : AndroidViewModel(app) {
         previewedKey = key
         previewJob?.cancel() // a latency check for the channel scrolled past stops here
         previewJob = viewModelScope.launch {
+            val started = android.os.SystemClock.elapsedRealtime()
             val s = c.settings.settings.first()
             val on = if (s.parentalOn) onNow(ch) else null
             val locked = lockedNow(ch, on, s)
@@ -550,12 +543,16 @@ class LiveViewModel(app: Application) : AndroidViewModel(app) {
             // The playlist's login fills the link. At app start (last channel) it may not have loaded yet, and a link
             // without it is refused (401) on every retry. Loaded (every other time), this doesn't suspend.
             // Another playlist's channel (Favourites span playlists): its own login, from the database.
-            val p = if (ch.providerId == c.providerRepository.activeProviderId.first()) provider.first { it?.id == ch.providerId }!!
-                else c.db.providerDao().get(ch.providerId) ?: return@launch
+            val p = provider.value?.takeIf { it.id == ch.providerId }
+                ?: c.db.providerDao().get(ch.providerId) ?: return@launch
             // Merged channels play their best source (Settings › Channels › Merge by); others play themselves at once.
             val src = source ?: if (ch.mergeHead) org.imdtv.iptvtv.data.repo.ChannelMerge.pick(c.db, c.iptvHttp, ch,
-                settings.value.mergeBy, p.userAgent, p.login()) else ch
-            if (previewed.value?.id == ch.id) { previewedUrl.value = src.streamUrl; playingSource = src.id; player.play(src.streamUrl, p.userAgent, p.login(), drm = src.drm(), channelAudioDelayMs = channelAudioDelay(ch)) }
+                s.mergeBy, p.userAgent, p.login()) else ch
+            if (previewed.value?.id == ch.id) {
+                android.util.Log.i("ValhallaTune", "Channel preparation: ${android.os.SystemClock.elapsedRealtime() - started} ms (merged=${ch.mergeHead})")
+                previewedUrl.value = src.streamUrl; playingSource = src.id
+                player.play(src.streamUrl, p.userAgent, p.login(), drm = src.drm(), channelAudioDelayMs = channelAudioDelay(ch))
+            }
             saveLast(ch, key)
         }
     }

@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.withLock
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.imdtv.iptvtv.data.epg.withCancellableResponse
 import org.imdtv.iptvtv.data.catalogue.displayName
 import org.imdtv.iptvtv.data.catalogue.isHeaderChannel
 import org.imdtv.iptvtv.data.catalogue.parseStripList
@@ -199,11 +200,12 @@ object ChannelMerge {
 
     /** Time to the first byte of [url], or null if it fails. */
     private suspend fun latency(http: OkHttpClient, url: String, userAgent: String?): Long? = withContext(Dispatchers.IO) {
-        runCatching {
+        try {
             val req = Request.Builder().url(url).apply { userAgent?.let { header("User-Agent", it) } }.build()
             val t0 = System.nanoTime()
-            http.newCall(req).execute().use { r -> if (!r.isSuccessful || (r.body?.byteStream()?.read() ?: -1) < 0) null else (System.nanoTime() - t0) / 1_000_000 }
-        }.getOrNull()
+            http.newCall(req).withCancellableResponse { r -> if (!r.isSuccessful || (r.body?.byteStream()?.read() ?: -1) < 0) null else (System.nanoTime() - t0) / 1_000_000 }
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+          catch (e: Exception) { null }
     }
 }
 

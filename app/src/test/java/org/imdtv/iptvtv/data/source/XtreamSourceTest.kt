@@ -21,6 +21,7 @@ class XtreamSourceTest {
     private val server = MockWebServer()
     private var authFixture = "auth_ok.json"
     private var authCode = 200
+    private var vodResponse: String? = null
 
     private fun fixture(name: String) = javaClass.getResource("/xtream/$name")!!.readText()
 
@@ -38,7 +39,7 @@ class XtreamSourceTest {
                         "6" -> """[{"name":"Only per category","stream_id":601},{"name":"BBC One HD","stream_id":101,"category_id":"6"}]"""
                         else -> "[]"
                     })
-                    "get_vod_streams" -> MockResponse().setBody(fixture("vod_streams.json"))
+                    "get_vod_streams" -> MockResponse().setBody(vodResponse ?: fixture("vod_streams.json"))
                     "get_series_info" -> MockResponse().setBody(fixture("series_info.json"))
                     else -> MockResponse().setBody("[]")
                 }
@@ -193,5 +194,36 @@ class XtreamSourceTest {
         assertNull(source().maxConnections())
         authFixture = "auth_ok.json"; authCode = 200
         assertNull(source().maxConnections()) // field missing
+    }
+
+    @Test fun streamsLargeVodCatalogueAndOmitsRowsWithoutId() = runTest {
+        vodResponse = (1..4500).joinToString(prefix = "[", postfix = ",{\"name\":\"missing id\"}]") {
+            """{"stream_id":$it,"name":"Film $it","category_id":"9","container_extension":"mkv"}"""
+        }
+        val movies = source().movies()
+        assertEquals(4500, movies.size)
+        assertEquals("1", movies.first().remoteId)
+        assertEquals("4500", movies.last().remoteId)
+        assertEquals("9", movies.last().categoryRemoteId)
+    }
+
+    @Test fun legitimateEmptyResponsesRemainCompatible() = runTest {
+        val src = source()
+        for (body in listOf("[]", "{}", "null")) {
+            vodResponse = body
+            assertTrue(src.movies().isEmpty())
+        }
+    }
+
+    @Test fun refusesErrorAndTruncatedCataloguesInsteadOfReturningEmpty() = runTest {
+        val src = source()
+        for (body in listOf("""{"error":"unavailable"}""", """[{"stream_id":1,"name":"Film"},""", "")) {
+            vodResponse = body
+            try {
+                src.movies()
+                fail("Incomplete or error response must not be published")
+            } catch (e: java.io.IOException) { /* expected */ }
+              catch (e: kotlinx.serialization.SerializationException) { /* expected */ }
+        }
     }
 }

@@ -217,6 +217,9 @@ abstract class ChannelDao {
            ORDER BY sortOrder IS NULL, sortOrder, coalesce(customNumber, number) IS NULL, coalesce(customNumber, number), coalesce(customName, name)"""
     )
     abstract fun observeByCategory(categoryId: Long): Flow<List<ChannelEntity>>
+    @Query("""SELECT * FROM channel WHERE categoryId IN (:categoryIds) AND hidden = 0 AND mergedInto IS NULL
+           ORDER BY categoryId, sortOrder IS NULL, sortOrder, coalesce(customNumber, number) IS NULL, coalesce(customNumber, number), coalesce(customName, name)""")
+    abstract fun observeByCategories(categoryIds: List<Long>): Flow<List<ChannelEntity>>
 
     /** The channels with catch-up, of the categories shown, or in Favourites or your own categories (#75). A merged copy
      *  with catch-up stands in for the channel it's merged into when that one has none, and is shown wherever that one is. */
@@ -235,6 +238,9 @@ abstract class ChannelDao {
 
     @Query("SELECT * FROM channel WHERE providerId = :providerId")
     abstract suspend fun byProvider(providerId: Long): List<ChannelEntity>
+    /** Sync reads only the provider-owned fields, without loading user configuration or unrelated columns. */
+    @Query("SELECT remoteId, id, name, logo, number, tvgId, streamUrl, categoryId, drmType, drmKey, archiveDays, catchupSource FROM channel WHERE providerId = :providerId")
+    abstract suspend fun syncRows(providerId: Long): List<ChannelSyncRow>
     /** Only the two columns a remoteId → id lookup needs (a big catalogue's full rows are slow to load on TV boxes). */
     @Query("SELECT id, remoteId FROM channel WHERE providerId = :providerId") abstract suspend fun remoteIds(providerId: Long): List<RemoteRow>
 
@@ -299,6 +305,11 @@ abstract class ChannelDao {
     )
     /** [own] (#190 Favourites per playlist): only [providerId]'s. */
     abstract fun observeFavourites(providerId: Long, own: Boolean = false): Flow<List<ChannelEntity>>
+    @Query("""SELECT count(*) FROM channel ch JOIN favourite f ON f.itemId = ch.id AND f.providerId = ch.providerId AND f.kind = 'LIVE'
+           JOIN provider p ON p.id = ch.providerId
+           WHERE (ch.providerId = :providerId OR NOT :own AND p.enabled = 1 AND instr(',' || p.contentOff || ',', ',LIVE,') = 0)
+             AND ch.hidden = 0 AND ch.mergedInto IS NULL""")
+    abstract fun observeFavouriteCount(providerId: Long, own: Boolean): Flow<Int>
     /** The largest guide time offset set on one of [providerId]'s channels, in minutes (0 if none). */
     @Query("SELECT coalesce(MAX(ABS(epgOffsetMinutes)), 0) FROM channel WHERE providerId = :providerId")
     abstract suspend fun maxEpgOffset(providerId: Long): Int
@@ -383,6 +394,9 @@ abstract class MovieDao {
     @Update(entity = MovieEntity::class) abstract suspend fun updateFromProvider(list: List<MovieFromProvider>)
     @Query("SELECT * FROM movie WHERE providerId = :providerId")
     abstract suspend fun byProvider(providerId: Long): List<MovieEntity>
+    /** Sync reads only the provider-owned fields, without loading user configuration or unrelated columns. */
+    @Query("SELECT remoteId, id, name, poster, year, rating, streamUrl, categoryId, addedAt FROM movie WHERE providerId = :providerId")
+    abstract suspend fun syncRows(providerId: Long): List<MovieSyncRow>
     /** Only the two columns a remoteId → id lookup needs (a big catalogue's full rows are slow to load on TV boxes). */
     @Query("SELECT id, remoteId FROM movie WHERE providerId = :providerId") abstract suspend fun remoteIds(providerId: Long): List<RemoteRow>
     @Query("SELECT id, remoteId FROM movie WHERE providerId = :providerId AND remoteId IN (:remoteIds)")
@@ -433,6 +447,9 @@ abstract class SeriesDao {
     @Update(entity = SeriesEntity::class) abstract suspend fun updateFromProvider(list: List<SeriesFromProvider>)
     @Query("SELECT * FROM series WHERE providerId = :providerId")
     abstract suspend fun byProvider(providerId: Long): List<SeriesEntity>
+    /** Sync reads only the provider-owned fields, without loading user configuration or unrelated columns. */
+    @Query("SELECT remoteId, id, name, poster, year, rating, categoryId, addedAt FROM series WHERE providerId = :providerId")
+    abstract suspend fun syncRows(providerId: Long): List<SeriesSyncRow>
     /** Only the two columns a remoteId → id lookup needs (a big catalogue's full rows are slow to load on TV boxes). */
     @Query("SELECT id, remoteId FROM series WHERE providerId = :providerId") abstract suspend fun remoteIds(providerId: Long): List<RemoteRow>
     @Query("SELECT id, remoteId FROM series WHERE providerId = :providerId AND remoteId IN (:remoteIds)")
@@ -770,12 +787,19 @@ abstract class RecentDao {
            WHERE ch.providerId = :providerId AND ch.hidden = 0 AND ch.mergedInto IS NULL ORDER BY r.watchedAt DESC"""
     )
     abstract fun observe(providerId: Long): Flow<List<ChannelEntity>>
+    @Query("""SELECT count(*) FROM channel ch JOIN recent_channel r ON r.channelId = ch.id AND r.providerId = ch.providerId
+           WHERE ch.providerId = :providerId AND ch.hidden = 0 AND ch.mergedInto IS NULL""")
+    abstract fun observeCount(providerId: Long): Flow<Int>
 }
 
 data class ChannelFromProvider(val id: Long, val name: String, val logo: String?, val number: Int?, val tvgId: String?, val streamUrl: String, val categoryId: Long?,
                                val drmType: String? = null, val drmKey: String? = null, val archiveDays: Int? = null, val catchupSource: String? = null)
 data class MovieFromProvider(val id: Long, val name: String, val poster: String?, val year: Int?, val rating: Double?, val streamUrl: String?, val categoryId: Long?, val addedAt: Long)
 data class SeriesFromProvider(val id: Long, val name: String, val poster: String?, val year: Int?, val rating: Double?, val categoryId: Long?, val addedAt: Long)
+
+data class ChannelSyncRow(val remoteId: String, @androidx.room.Embedded val row: ChannelFromProvider)
+data class MovieSyncRow(val remoteId: String, @androidx.room.Embedded val row: MovieFromProvider)
+data class SeriesSyncRow(val remoteId: String, @androidx.room.Embedded val row: SeriesFromProvider)
 
 /** Programme reminders (#18); a row goes when its popup is answered or its programme has gone (ui/live/Reminders.kt). */
 @Dao

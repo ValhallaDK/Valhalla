@@ -39,7 +39,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -117,18 +117,18 @@ private fun rememberRailLeft(openRail: () -> Unit): (androidx.compose.ui.input.k
  *  playlist was picked in the rail; switch to that playlist. */
 fun VodHomeScreen(vm: VodViewModel, nav: @Composable () -> Unit, onOpen: (VodItem) -> Unit, twoRows: Boolean = false,
                   onUsePlaylist: (CategoryEntity) -> Unit = {}) {
-    val kind by vm.kind.collectAsState()
-    val cats by vm.categories.collectAsState()
-    val favs by vm.favourites.collectAsState()
-    val gridCat by vm.gridCategory.collectAsState()
-    val grid by vm.grid.collectAsState()
-    val allOneList by vm.allOneList.collectAsState()
-    val focused by vm.focused.collectAsState()
-    val details by vm.details.collectAsState()
+    val kind by vm.kind.collectAsStateWithLifecycle()
+    val cats by vm.categories.collectAsStateWithLifecycle()
+    val favs by vm.favourites.collectAsStateWithLifecycle()
+    val gridCat by vm.gridCategory.collectAsStateWithLifecycle()
+    val grid by vm.grid.collectAsStateWithLifecycle()
+    val allOneList by vm.allOneList.collectAsStateWithLifecycle()
+    val focused by vm.focused.collectAsStateWithLifecycle()
+    val details by vm.details.collectAsStateWithLifecycle()
     val localized = rememberDanishVodMetadata(vm, focused)
-    val query by vm.query.collectAsState()
-    val matches by vm.matches.collectAsState()
-    val others by vm.otherPlaylists.collectAsState()
+    val query by vm.query.collectAsStateWithLifecycle()
+    val matches by vm.matches.collectAsStateWithLifecycle()
+    val others by vm.otherPlaylists.collectAsStateWithLifecycle()
     var railOpen by remember { mutableStateOf(false) }
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
     val firstItem = remember { FocusRequester() }
@@ -175,7 +175,7 @@ fun VodHomeScreen(vm: VodViewModel, nav: @Composable () -> Unit, onOpen: (VodIte
         Box(Modifier.padding(start = 24.dp, top = 22.dp)) { nav() } // where Live TV's top menu starts
         // On the search bar's line: the nav's clock and ping take the top right.
         Row(Modifier.align(Alignment.TopEnd).padding(top = 66.dp, end = 50.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (vm.updating.collectAsState().value) {
+            if (vm.updating.collectAsStateWithLifecycle().value) {
                 org.imdtv.iptvtv.ui.Spinner(size = 14.dp)
                 Text(stringResource(if (kind == Kind.MOVIE) R.string.vod_updating_movies else R.string.vod_updating_series), fontSize = 11.sp, color = Color.White,
                     modifier = Modifier.padding(start = 6.dp, end = 16.dp))
@@ -186,7 +186,7 @@ fun VodHomeScreen(vm: VodViewModel, nav: @Composable () -> Unit, onOpen: (VodIte
                     .background(Color(0x1AFFFFFF)).padding(horizontal = 8.dp, vertical = 3.dp))
         }
         // In-category search sits just above the title (search spec); it searches what the rows/grid show.
-        LaunchedEffect(kind) { vm.warmSearch(); vm.refreshResume() }
+        LaunchedEffect(kind) { vm.refreshResume(); vm.warmSearch() }
         org.imdtv.iptvtv.ui.search.SearchBar(query, { vm.query.value = it },
             stringResource(R.string.vod_search_in, gridCat?.name ?: stringResource(if (kind == Kind.MOVIE) R.string.vod_all_movies else R.string.vod_all_series)),
             Modifier.padding(start = 50.dp, top = 62.dp).width(410.dp),
@@ -243,9 +243,9 @@ fun VodHomeScreen(vm: VodViewModel, nav: @Composable () -> Unit, onOpen: (VodIte
                     }
                     itemsIndexed(cats, key = { _, c -> c.category.id }) { i, rc ->
                         val cont = rc.category.id == VodViewModel.CONTINUE_ID
-                        val items by if (cont) vm.continueWatching.collectAsState()
+                        val items by if (cont) vm.continueWatching.collectAsStateWithLifecycle()
                             else produceState<List<VodItem>?>(null, rc) { value = vm.inCategory(rc.category.id, ROW_SHOWN + 1) }
-                        val rows by vm.progress.collectAsState()
+                        val rows by vm.progress.collectAsStateWithLifecycle()
                         PosterRow(rc.category.name.ifEmpty { stringResource(R.string.vod_uncategorised) }, items, firstItem.takeIf { back == null && i == 0 && favs.isEmpty() }, vm, onOpen, openRail, claim,
                             progress = { if (cont) progressFraction(it, rows) else null }, poster = poster, gap = gap, sideways = sideways,
                             back = back?.takeIf { it.row == rc.category.id }?.index?.let { it to firstItem }, onOpened = { opened(rc.category.id, it, rows = true) },
@@ -266,15 +266,15 @@ fun VodHomeScreen(vm: VodViewModel, nav: @Composable () -> Unit, onOpen: (VodIte
         }
         var catMenu by remember { mutableStateOf<CategoryEntity?>(null) }
         var renaming by remember { mutableStateOf<CategoryEntity?>(null) }
-        val parentalOn by vm.parentalOn.collectAsState()
+        val parentalOn by vm.parentalOn.collectAsStateWithLifecycle()
         catMenu?.let { cat -> org.imdtv.iptvtv.ui.ContextMenu(cat.name, listOfNotNull(
             stringResource(R.string.live_menu_rename) to { renaming = cat; catMenu = null },
             if (!parentalOn) null else
                 stringResource(if (cat.parentalLock) R.string.live_menu_parental_off else R.string.live_menu_parental_on) to { vm.setParentalLock(cat, !cat.parentalLock); catMenu = null })) { catMenu = null } }
         renaming?.let { cat -> org.imdtv.iptvtv.ui.TextPrompt(stringResource(R.string.set_a_rename_title, cat.name), cat.name, stringResource(R.string.live_menu_rename_hint),
             onSave = { vm.renameCategory(cat, it); renaming = null }) { renaming = null } }
-        val expanded by vm.expandedPlaylists.collectAsState()
-        val activeTitle = vm.activeProvider.collectAsState().value?.railTitle()
+        val expanded by vm.expandedPlaylists.collectAsStateWithLifecycle()
+        val activeTitle = vm.activeProvider.collectAsStateWithLifecycle().value?.railTitle()
         val rail = @Composable { inColumn: Boolean ->
             VodRail(cats, gridCat?.id, railFocus, onLongPress = { c -> catMenu = c },
                 onPick = { vm.gridCategory.value = it; railOpen = false },
@@ -535,16 +535,18 @@ internal fun Btn(text: String, modifier: Modifier = Modifier, onClick: () -> Uni
 @Composable
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 fun VodDetailScreen(vm: VodViewModel, item: VodItem, onPlay: (url: String, title: String, episode: String, startMs: Long) -> Unit, onOpen: (VodItem) -> Unit) {
-    val details by vm.details.collectAsState()
-    val favs by vm.favourites.collectAsState()
-    val rows by vm.progress.collectAsState()
+    val details by vm.details.collectAsStateWithLifecycle()
+    val favs by vm.favourites.collectAsStateWithLifecycle()
+    val rows by vm.progress.collectAsStateWithLifecycle()
     val d = details[item.detailKey]
     val context = androidx.compose.ui.platform.LocalContext.current
     fun episodeTitle(ep: Episode) = context.getString(R.string.vod_episode_title, item.name, ep.season, ep.number)
     val play = remember { FocusRequester() }
     val localized = rememberDanishVodMetadata(vm, item, settleMs = 0)
-    LaunchedEffect(item.detailKey) { vm.loadDetail(item); vm.loadTmdb(item); withFrameNanos { }; runCatching { play.requestFocus() } }
-    val tmdb = vm.tmdb.collectAsState().value[item.detailKey]
+    LaunchedEffect(item.detailKey) { withFrameNanos { }; runCatching { play.requestFocus() } }
+    LaunchedEffect(item.detailKey) { vm.loadDetail(item) }
+    LaunchedEffect(item.detailKey) { vm.loadTmdb(item) }
+    val tmdb = vm.tmdb.collectAsStateWithLifecycle().value[item.detailKey]
     // #41 Stremio: Choose source lists every link the add-ons give (Play keeps taking the first); (title, episode, start, links).
     var sources by remember { mutableStateOf<SourcePick?>(null) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
@@ -555,7 +557,7 @@ fun VodDetailScreen(vm: VodViewModel, item: VodItem, onPlay: (url: String, title
     }
     val stremio = item.streamUrl?.startsWith(org.imdtv.iptvtv.data.source.STREMIO_PLAY) == true || item.kind == Kind.SERIES && d?.episodes?.firstOrNull()?.streamUrl?.startsWith(org.imdtv.iptvtv.data.source.STREMIO_PLAY) == true
     val fav = favs.any { it.id == item.id }
-    vm.learnedHeights.collectAsState().value // recompose when a height is learned
+    vm.learnedHeights.collectAsStateWithLifecycle().value // recompose when a height is learned
     val resolution = (d?.height ?: vm.learnedHeight(item))?.let { org.imdtv.iptvtv.player.resolutionLabel(it) }
 
     Box(Modifier.fillMaxSize().themeBackground(LocalTheme.current.colors.vodBg)) {

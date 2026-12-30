@@ -202,7 +202,7 @@ fun XmbScreen(
     val onVodBar = inFolder && (x.column == XmbColumn.MOVIES || x.column == XmbColumn.SERIES) && x.folderItem == 0
     val searchHit = if (inFolder && x.column == XmbColumn.SEARCH) section((x.folder ?: 1) - 1).getOrNull(x.folderItem) else null
     LaunchedEffect(focusedChannel?.id) { focusedChannel?.let { live.focused.value = it } }
-    LaunchedEffect(focusedVod?.id) { focusedVod?.let { vod.focused.value = it; vod.loadDetail(it) } }
+    LaunchedEffect(focusedVod?.detailKey) { focusedVod?.let { vod.focused.value = it; kotlinx.coroutines.delay(500); vod.loadDetail(it) } }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     guide.heldFocus = focus // after a long-press menu, focus returns here
 

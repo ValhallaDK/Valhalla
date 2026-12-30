@@ -83,3 +83,11 @@ The mock-ups use fictitious Danish channels and programmes; they are illustrativ
 - Shared guide invalidation, bounded search caches and reusable per-match EPG search snapshots. Scores poll independently of channel availability, and obsolete preview searches are cancelled.
 - Lifecycle-aware guide/home/sports collection; disabled home schedules do not query channel rows, and transient feed errors keep the last displayed data.
 - Regression checks: scope fingerprint, explicit refresh separation, early XMLTV rejection, network cancellation. CI runs unit tests before packaging; actual-device measurements of cold start, D-pad scroll, Live entry, playback during guide refresh and sports rows are required before release. No claim of measured speedup yet.
+
+## Stability milestone 2 — catalogue, navigation and playback preparation
+
+- Decode Xtream arrays item by item directly to catalogue models, retaining support for empty arrays/empty objects/null and per-category live-stream fallback. Refuse error objects and broken JSON before database mutation. Cancel blocked Xtream/M3U requests on navigation/removal.
+- Fetch each kind completely before mutation; compare narrow provider-only Room projections, write at most 2,000 converted rows per batch and skip unchanged categories/rows. Keep user sort, favourites, names and visibility. Do not fetch an entirely disabled M3U catalogue just to report skipped rows.
+- Count favourites and recents without allocating full rows; batch genre lists by SQLite-safe category chunks. Avoid re-sorting unchanged channel lists and unnecessary startup search warm-up. VOD search warm-up follows the screen lifetime.
+- Direct lookup of the channel's provider when tuning, reversible cancellation of obsolete latency probes, lifecycle-aware VOD collection. Detail requests follow focus; bounded in-memory detail/score caches preserve the playing series. Danish metadata and its existing disk limits remain unchanged.
+- Regression checks: multi-batch catalogue diff and user fields; large Xtream arrays, empty responses and broken feeds; grouped channel ordering/counts; pinned-series cache eviction. Hardware benchmarks and manual smoke tests still pending.

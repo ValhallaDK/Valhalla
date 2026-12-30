@@ -18,6 +18,8 @@ import org.imdtv.iptvtv.data.source.PlaylistSource
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 
 data class SyncResult(
     val categories: Int,
@@ -71,14 +73,19 @@ class CatalogueSync(
                      onKind: (Kind) -> Unit = {}, since: Long? = null, onStage: (SyncStage) -> Unit = {}): SyncResult {
         // The first answer from the provider (its categories; an M3U's whole file) is the connection.
         var connected = false
+        val cleared = HashSet<Kind>()
         onStage(SyncStage.Connecting)
         suspend fun kind(k: Kind, categories: suspend () -> List<Category>, fetch: suspend (List<Category>) -> KindResult): KindResult {
             onKind(k)
-            if (!loads(k)) { clear(providerId, k); onStage(SyncStage.Loaded(k, null)); return KindResult(0, 0, 0) }
+            if (!loads(k)) { clear(providerId, k); cleared += k; onStage(SyncStage.Loaded(k, null)); return KindResult(0, 0, 0) }
             if (connected) onStage(SyncStage.Loading(k))
+            val started = System.nanoTime()
             val cats = categories()
             if (!connected) { connected = true; onStage(SyncStage.Loading(k)) }
-            return fetch(cats).also { onStage(SyncStage.Loaded(k, it.items)) }
+            return fetch(cats).also {
+                onStage(SyncStage.Loaded(k, it.items))
+                android.util.Log.i("ValhallaCatalogue", "$k: ${it.items} items in ${(System.nanoTime() - started) / 1_000_000} ms")
+            }
         }
         // English like the rest of the sync steps; counts tick per page / write chunk so a long sync visibly moves.
         fun n(i: Int) = "%,d".format(i)
@@ -100,12 +107,12 @@ class CatalogueSync(
             val lib = if (bulkIptv(source)) null else byLibrary(cats, { db.seriesDao().byCategory(providerId) }, since, { it.remoteId }, { d, t -> step(Kind.SERIES, "Downloading series", d, t, vodSaved) }) { c, s, f -> source.seriesIn(c, s, f) }
             syncSeries(providerId, cats, lib?.items ?: source.series(), lib?.keep.orEmpty()) { d, t -> step(Kind.SERIES, "Saving series", d, t, vodSaved) }
         }
-        Kind.entries.forEach { if (!loads(it)) clear(providerId, it) } // switched off mid-sync; cheap when already empty
+        Kind.entries.forEach { if (it !in cleared && !loads(it)) clear(providerId, it) } // switched off mid-sync; cheap when already empty
         return SyncResult(
             categories = live.categories + vod.categories + ser.categories,
             channels = live.items, movies = vod.items, series = ser.items,
             newlyHidden = live.newlyHidden + vod.newlyHidden + ser.newlyHidden,
-            skipped = source.skipped(),
+            skipped = if (connected) source.skipped() else 0,
         )
     }
 
@@ -119,7 +126,7 @@ class CatalogueSync(
     }
 
     /** Items with no category, or one the provider didn't list, go to a synthetic "Uncategorised" category. */
-    private fun withUncategorised(cats: List<Category>, kind: Kind, itemCats: List<String?>): Pair<List<Category>, (String?) -> String> {
+    private fun withUncategorised(cats: List<Category>, kind: Kind, itemCats: Sequence<String?>): Pair<List<Category>, (String?) -> String> {
         val known = cats.mapTo(HashSet()) { it.remoteId }
         val resolve = { r: String? -> if (r != null && r in known) r else UNCATEGORISED }
         val needed = itemCats.any { it == null || it !in known }
@@ -188,34 +195,46 @@ class CatalogueSync(
                     sortOrder = nextOrder++, hidden = hidden, country = country)
             }
         }
-        dao.upsert(rows)
-        dao.deleteMissing(providerId, kind, unique.map { it.remoteId })
-        return CatResult(dao.byRemoteIds(providerId, kind).associate { it.remoteId to it.id }, newlyHidden)
+        val changed = rows.filter { existing[it.remoteId] != it }
+        if (changed.isNotEmpty()) dao.upsert(changed)
+        val keys = unique.mapTo(HashSet()) { it.remoteId }
+        val removed = existing.keys.any { it !in keys }
+        if (removed) dao.deleteMissing(providerId, kind, keys.toList())
+        val ids = if (changed.isEmpty() && !removed) existing else dao.byRemoteIds(providerId, kind).associateBy { it.remoteId }
+        return CatResult(ids.mapValues { it.value.id }, newlyHidden)
     }
 
     // No transaction around a whole kind (46k channels, 185k movies): new rows go in chunks, rows the provider changed
     // get a provider-columns-only update, unchanged rows aren't written at all, so user writes never wait long.
     private suspend fun syncLive(providerId: Long, cats: List<Category>, channels: List<org.imdtv.iptvtv.data.model.Channel>, saved: (Int, Int) -> Unit = { _, _ -> }): KindResult {
         val unique = channels.distinctBy { it.remoteId }
-        val (allCats, resolve) = withUncategorised(cats, Kind.LIVE, unique.map { it.categoryRemoteId })
+        val (allCats, resolve) = withUncategorised(cats, Kind.LIVE, unique.asSequence().map { it.categoryRemoteId })
         val c = db.withTransaction { syncCategories(providerId, Kind.LIVE, allCats) }
         val dao = db.channelDao()
-        val existing = dao.byProvider(providerId).associateBy { it.remoteId }
-        val fresh = ArrayList<ChannelEntity>(); val changed = ArrayList<ChannelFromProvider>()
-        unique.forEach { ch ->
-            val catId = c.idByRemote[resolve(ch.categoryRemoteId)]
-            val old = existing[ch.remoteId]
-            if (old == null) fresh += ChannelEntity(providerId = providerId, categoryId = catId, remoteId = ch.remoteId, name = ch.name,
-                logo = ch.logo, number = ch.number, tvgId = ch.tvgId, streamUrl = ch.streamUrl, drmType = ch.drm?.type, drmKey = ch.drm?.key, archiveDays = ch.archiveDays, catchupSource = ch.catchupSource)
-            else ChannelFromProvider(old.id, ch.name, ch.logo, ch.number, ch.tvgId, ch.streamUrl, catId, ch.drm?.type, ch.drm?.key, ch.archiveDays, ch.catchupSource).let { n ->
-                if (n != ChannelFromProvider(old.id, old.name, old.logo, old.number, old.tvgId, old.streamUrl, old.categoryId, old.drmType, old.drmKey, old.archiveDays, old.catchupSource)) changed += n
+        val existing = dao.syncRows(providerId).associateBy { it.remoteId }
+        // Keep only one batch of new/changed entities alive, rather than a second full catalogue.
+        for (from in unique.indices step WRITE_CHUNK) {
+            currentCoroutineContext().ensureActive()
+            val to = minOf(from + WRITE_CHUNK, unique.size)
+            val fresh = ArrayList<ChannelEntity>()
+            val changed = ArrayList<ChannelFromProvider>()
+            unique.subList(from, to).forEach { ch ->
+                val catId = c.idByRemote[resolve(ch.categoryRemoteId)]
+                val old = existing[ch.remoteId]?.row
+                if (old == null) fresh += ChannelEntity(providerId = providerId, categoryId = catId, remoteId = ch.remoteId, name = ch.name,
+                    logo = ch.logo, number = ch.number, tvgId = ch.tvgId, streamUrl = ch.streamUrl, drmType = ch.drm?.type, drmKey = ch.drm?.key, archiveDays = ch.archiveDays, catchupSource = ch.catchupSource)
+                else ChannelFromProvider(old.id, ch.name, ch.logo, ch.number, ch.tvgId, ch.streamUrl, catId, ch.drm?.type, ch.drm?.key, ch.archiveDays, ch.catchupSource).let { n ->
+                    if (n != old) changed += n
+                }
             }
+            if (fresh.isNotEmpty() || changed.isNotEmpty()) db.withTransaction {
+                if (fresh.isNotEmpty()) dao.upsert(fresh)
+                if (changed.isNotEmpty()) dao.updateFromProvider(changed)
+            }
+            saved(to, unique.size)
         }
-        val writes = fresh.size + changed.size
-        fresh.chunked(WRITE_CHUNK).forEachIndexed { i, it -> dao.upsert(it); saved(minOf((i + 1) * WRITE_CHUNK, fresh.size), writes) }
-        changed.chunked(WRITE_CHUNK).forEachIndexed { i, it -> dao.updateFromProvider(it); saved(fresh.size + minOf((i + 1) * WRITE_CHUNK, changed.size), writes) }
         val keep = unique.mapTo(HashSet()) { it.remoteId }
-        existing.values.filter { it.remoteId !in keep }.map { it.id }.chunked(SQL_DELETE_CHUNK).forEach { ids ->
+        existing.values.filter { it.remoteId !in keep }.map { it.row.id }.chunked(SQL_DELETE_CHUNK).forEach { ids ->
             db.withTransaction { dao.unmergeFrom(ids); dao.deleteIds(ids); db.favouriteDao().deleteForItems(providerId, Kind.LIVE, ids) }
         }
         ChannelMerge.applyAuto(db, providerId, mergeOptions()) // new duplicates join, gone ones leave
@@ -226,29 +245,37 @@ class CatalogueSync(
     private suspend fun syncMovies(providerId: Long, cats: List<Category>, movies: List<org.imdtv.iptvtv.data.model.Movie>, keepCats: Set<String> = emptySet(),
                                    saved: (Int, Int) -> Unit = { _, _ -> }): KindResult {
         val unique = movies.distinctBy { it.remoteId }
-        val (allCats, resolve) = withUncategorised(cats, Kind.MOVIE, unique.map { it.categoryRemoteId })
+        val (allCats, resolve) = withUncategorised(cats, Kind.MOVIE, unique.asSequence().map { it.categoryRemoteId })
         val c = db.withTransaction { syncCategories(providerId, Kind.MOVIE, allCats) }
         val dao = db.movieDao()
-        val existing = dao.byProvider(providerId).associateBy { it.remoteId }
+        val existing = dao.syncRows(providerId).associateBy { it.remoteId }
         val t = now()
-        val fresh = ArrayList<MovieEntity>(); val changed = ArrayList<MovieFromProvider>()
-        unique.forEach { m ->
-            val catId = c.idByRemote[resolve(m.categoryRemoteId)]
-            val old = existing[m.remoteId]
-            if (old == null) fresh += MovieEntity(providerId = providerId, categoryId = catId, remoteId = m.remoteId, name = m.name,
-                poster = m.poster, year = m.year, rating = m.rating, streamUrl = m.streamUrl, addedAt = m.added ?: t)
-            // The provider's date replaces when the app first saw it (all items of a fresh install share that).
-            else MovieFromProvider(old.id, m.name, m.poster, m.year, m.rating, m.streamUrl, catId, m.added ?: old.addedAt).let { n ->
-                if (n != MovieFromProvider(old.id, old.name, old.poster, old.year, old.rating, old.streamUrl, old.categoryId, old.addedAt)) changed += n
+        // Keep only one batch of new/changed entities alive, rather than a second full catalogue.
+        for (from in unique.indices step WRITE_CHUNK) {
+            currentCoroutineContext().ensureActive()
+            val to = minOf(from + WRITE_CHUNK, unique.size)
+            val fresh = ArrayList<MovieEntity>()
+            val changed = ArrayList<MovieFromProvider>()
+            unique.subList(from, to).forEach { m ->
+                val catId = c.idByRemote[resolve(m.categoryRemoteId)]
+                val old = existing[m.remoteId]?.row
+                if (old == null) fresh += MovieEntity(providerId = providerId, categoryId = catId, remoteId = m.remoteId, name = m.name,
+                    poster = m.poster, year = m.year, rating = m.rating, streamUrl = m.streamUrl, addedAt = m.added ?: t)
+                // The provider's date replaces when the app first saw it (all items of a fresh install share that).
+                else MovieFromProvider(old.id, m.name, m.poster, m.year, m.rating, m.streamUrl, catId, m.added ?: old.addedAt).let { n ->
+                    if (n != old) changed += n
+                }
             }
+            if (fresh.isNotEmpty() || changed.isNotEmpty()) db.withTransaction {
+                if (fresh.isNotEmpty()) dao.upsert(fresh)
+                if (changed.isNotEmpty()) dao.updateFromProvider(changed)
+            }
+            saved(to, unique.size)
         }
-        val writes = fresh.size + changed.size
-        fresh.chunked(WRITE_CHUNK).forEachIndexed { i, it -> dao.upsert(it); saved(minOf((i + 1) * WRITE_CHUNK, fresh.size), writes) }
-        changed.chunked(WRITE_CHUNK).forEachIndexed { i, it -> dao.updateFromProvider(it); saved(fresh.size + minOf((i + 1) * WRITE_CHUNK, changed.size), writes) }
         val keep = unique.mapTo(HashSet()) { it.remoteId }
         val keepIds = keepCats.mapNotNullTo(HashSet()) { c.idByRemote[it] }
-        val kept = existing.values.count { it.remoteId !in keep && it.categoryId in keepIds }
-        existing.values.filter { it.remoteId !in keep && it.categoryId !in keepIds }.map { it.id }.chunked(SQL_DELETE_CHUNK).forEach { ids ->
+        val kept = existing.values.count { it.remoteId !in keep && it.row.categoryId in keepIds }
+        existing.values.filter { it.remoteId !in keep && it.row.categoryId !in keepIds }.map { it.row.id }.chunked(SQL_DELETE_CHUNK).forEach { ids ->
             db.withTransaction {
                 dao.deleteIds(ids)
                 db.favouriteDao().deleteForItems(providerId, Kind.MOVIE, ids)
@@ -261,28 +288,36 @@ class CatalogueSync(
     private suspend fun syncSeries(providerId: Long, cats: List<Category>, series: List<org.imdtv.iptvtv.data.model.Series>, keepCats: Set<String> = emptySet(),
                                    saved: (Int, Int) -> Unit = { _, _ -> }): KindResult {
         val unique = series.distinctBy { it.remoteId }
-        val (allCats, resolve) = withUncategorised(cats, Kind.SERIES, unique.map { it.categoryRemoteId })
+        val (allCats, resolve) = withUncategorised(cats, Kind.SERIES, unique.asSequence().map { it.categoryRemoteId })
         val c = db.withTransaction { syncCategories(providerId, Kind.SERIES, allCats) }
         val dao = db.seriesDao()
-        val existing = dao.byProvider(providerId).associateBy { it.remoteId }
+        val existing = dao.syncRows(providerId).associateBy { it.remoteId }
         val t = now()
-        val fresh = ArrayList<SeriesEntity>(); val changed = ArrayList<SeriesFromProvider>()
-        unique.forEach { s ->
-            val catId = c.idByRemote[resolve(s.categoryRemoteId)]
-            val old = existing[s.remoteId]
-            if (old == null) fresh += SeriesEntity(providerId = providerId, categoryId = catId, remoteId = s.remoteId, name = s.name,
-                poster = s.poster, year = s.year, rating = s.rating, addedAt = s.added ?: t)
-            else SeriesFromProvider(old.id, s.name, s.poster, s.year, s.rating, catId, s.added ?: old.addedAt).let { n ->
-                if (n != SeriesFromProvider(old.id, old.name, old.poster, old.year, old.rating, old.categoryId, old.addedAt)) changed += n
+        // Keep only one batch of new/changed entities alive, rather than a second full catalogue.
+        for (from in unique.indices step WRITE_CHUNK) {
+            currentCoroutineContext().ensureActive()
+            val to = minOf(from + WRITE_CHUNK, unique.size)
+            val fresh = ArrayList<SeriesEntity>()
+            val changed = ArrayList<SeriesFromProvider>()
+            unique.subList(from, to).forEach { s ->
+                val catId = c.idByRemote[resolve(s.categoryRemoteId)]
+                val old = existing[s.remoteId]?.row
+                if (old == null) fresh += SeriesEntity(providerId = providerId, categoryId = catId, remoteId = s.remoteId, name = s.name,
+                    poster = s.poster, year = s.year, rating = s.rating, addedAt = s.added ?: t)
+                else SeriesFromProvider(old.id, s.name, s.poster, s.year, s.rating, catId, s.added ?: old.addedAt).let { n ->
+                    if (n != old) changed += n
+                }
             }
+            if (fresh.isNotEmpty() || changed.isNotEmpty()) db.withTransaction {
+                if (fresh.isNotEmpty()) dao.upsert(fresh)
+                if (changed.isNotEmpty()) dao.updateFromProvider(changed)
+            }
+            saved(to, unique.size)
         }
-        val writes = fresh.size + changed.size
-        fresh.chunked(WRITE_CHUNK).forEachIndexed { i, it -> dao.upsert(it); saved(minOf((i + 1) * WRITE_CHUNK, fresh.size), writes) }
-        changed.chunked(WRITE_CHUNK).forEachIndexed { i, it -> dao.updateFromProvider(it); saved(fresh.size + minOf((i + 1) * WRITE_CHUNK, changed.size), writes) }
         val keep = unique.mapTo(HashSet()) { it.remoteId }
         val keepIds = keepCats.mapNotNullTo(HashSet()) { c.idByRemote[it] }
-        val kept = existing.values.count { it.remoteId !in keep && it.categoryId in keepIds }
-        existing.values.filter { it.remoteId !in keep && it.categoryId !in keepIds }.map { it.id }.chunked(SQL_DELETE_CHUNK).forEach { ids ->
+        val kept = existing.values.count { it.remoteId !in keep && it.row.categoryId in keepIds }
+        existing.values.filter { it.remoteId !in keep && it.row.categoryId !in keepIds }.map { it.row.id }.chunked(SQL_DELETE_CHUNK).forEach { ids ->
             db.withTransaction {
                 dao.deleteIds(ids)
                 db.favouriteDao().deleteForItems(providerId, Kind.SERIES, ids)
