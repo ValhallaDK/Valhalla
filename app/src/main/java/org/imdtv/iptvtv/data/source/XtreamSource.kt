@@ -4,8 +4,8 @@ import org.imdtv.iptvtv.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.serialization.json.DecodeSequenceMode
-import kotlinx.serialization.json.decodeToSequence
+import android.util.JsonReader
+import android.util.JsonToken
 import kotlinx.serialization.json.JsonNull
 import org.imdtv.iptvtv.data.epg.withCancellableResponse
 import kotlinx.coroutines.async
@@ -134,8 +134,26 @@ class XtreamSource(
     }
 
     /** Convert each JSON item as it arrives; never retain a second full catalogue of wire objects. */
+    private class RowFormat<T>(vararg fields: String, val decode: (Array<String?>) -> T) {
+        val positions = fields.withIndex().associate { it.value to it.index }
+    }
+
+    private fun String?.number() = this?.toIntOrNull() ?: this?.toDoubleOrNull()?.toInt()
+    private val categoryFormat = RowFormat("category_id", "category_name") { XCategory(it[0], it[1]) }
+    private val liveFormat = RowFormat("num", "name", "stream_id", "stream_icon", "epg_channel_id",
+        "category_id", "tv_archive", "tv_archive_duration") {
+        XLiveStream(it[0].number(), it[1], it[2], it[3], it[4], it[5], it[6].number(), it[7].number())
+    }
+    private val movieFormat = RowFormat("name", "stream_id", "stream_icon", "rating", "year",
+        "category_id", "container_extension", "added") {
+        XVodStream(it[0], it[1], it[2], it[3]?.toDoubleOrNull(), it[4].number(), it[5], it[6], it[7])
+    }
+    private val seriesFormat = RowFormat("series_id", "name", "cover", "rating", "releaseDate", "category_id", "last_modified") {
+        XSeries(it[0], it[1], it[2], it[3]?.toDoubleOrNull(), it[4], it[5], it[6])
+    }
+
     @OptIn(ExperimentalSerializationApi::class)
-    private suspend fun <T, R : Any> mappedList(action: String, item: kotlinx.serialization.KSerializer<T>,
+    private suspend fun <T, R : Any> mappedList(action: String, item: RowFormat<T>,
         vararg params: Pair<String, String>, convert: (T) -> R?): List<R> {
         ensureAuth()
         return withBody(action, *params) { body ->
@@ -149,17 +167,34 @@ class XtreamSource(
             }
             val context = currentCoroutineContext()
             val out = ArrayList<R>()
+            val values = arrayOfNulls<String>(item.positions.size)
+            val reader = JsonReader(body.inputStream().bufferedReader()).apply { isLenient = true }
             var read = 0
-            for (row in json.decodeToSequence(body.inputStream(), item, DecodeSequenceMode.ARRAY_WRAPPED)) {
+            reader.beginArray()
+            while (reader.hasNext()) {
                 if (read++ % 256 == 0) context.ensureActive()
-                convert(row)?.let(out::add)
+                if (reader.peek() != JsonToken.BEGIN_OBJECT) throw IOException("Invalid Xtream catalogue row")
+                values.fill(null)
+                reader.beginObject()
+                while (reader.hasNext()) {
+                    val pos = item.positions[reader.nextName()]
+                    if (pos == null) reader.skipValue() else values[pos] = when (reader.peek()) {
+                        JsonToken.STRING, JsonToken.NUMBER -> reader.nextString().trim().takeUnless { it.isEmpty() || it == "null" }
+                        JsonToken.BOOLEAN -> reader.nextBoolean().toString()
+                        else -> { reader.skipValue(); null }
+                    }
+                }
+                reader.endObject()
+                convert(item.decode(values))?.let(out::add)
             }
+            reader.endArray()
+            if (reader.peek() != JsonToken.END_DOCUMENT) throw IOException("Unexpected data after Xtream catalogue")
             context.ensureActive()
             out
         }
     }
 
-    private suspend fun <T : Any> list(action: String, item: kotlinx.serialization.KSerializer<T>, vararg params: Pair<String, String>): List<T> =
+    private suspend fun <T : Any> list(action: String, item: RowFormat<T>, vararg params: Pair<String, String>): List<T> =
         mappedList(action, item, *params) { it }
 
     /** Peeks past leading whitespace without consuming the body. */
@@ -173,7 +208,7 @@ class XtreamSource(
     }
 
     private suspend fun categories(action: String, kind: Kind) =
-        list(action, XCategory.serializer()).mapNotNull { c ->
+        list(action, categoryFormat).mapNotNull { c ->
             c.categoryId?.let { Category(it, c.categoryName ?: it, kind) }
         }
 
@@ -202,54 +237,78 @@ class XtreamSource(
     /** A panel may ignore category_id and return the entire catalogue. In that case filter
      * during decoding and reuse this response instead of downloading it once per category. */
     private suspend fun <T, R : Any> selected(
-        ids: Set<String>, action: String, serializer: kotlinx.serialization.KSerializer<T>,
+        ids: Set<String>, action: String, serializer: RowFormat<T>,
         category: (T) -> String?, convert: (T, String) -> R?,
     ): List<R> {
-        val result = ArrayList<R>()
-        val received = HashSet<String>()
-        for (id in ids) {
-            if (id in received) continue
-            var ignored = false
+        if (ids.isEmpty()) return emptyList()
+        val started = System.nanoTime()
+        var calls = 0
+        suspend fun fetch(id: String): Pair<List<R>, Set<String>> {
+            val seen = HashSet<String>()
             val rows = mappedList(action, serializer, "category_id" to id) { row ->
                 val actual = category(row)?.takeIf { it.isNotBlank() } ?: id
-                if (actual != id) ignored = true
-                if (actual in ids) {
-                    received.add(actual)
-                    convert(row, actual)
-                } else null
+                seen.add(actual)
+                if (actual in ids) convert(row, actual) else null
             }
-            result.addAll(rows)
-            // A mixed response is not proof that the panel supplied every selected group.
-            // Avoid repeated full downloads and fail safely if its answer is ambiguous.
-            if (ignored && ids.size > 1 && !received.containsAll(ids)) {
-                val complete = mappedList(action, serializer) { row ->
-                    val actual = category(row)
-                    if (actual != null && actual in ids) convert(row, actual) else null
-                }
-                return result + complete
-            }
-            if (ignored) break
+            return rows to seen
         }
+
+        // Probe once before overlapping requests. Some panels send all groups even for a single ID.
+        val result = ArrayList<R>()
+        val pending = LinkedHashSet(ids)
+        var width = 1
+        var sequential = false
+        while (pending.isNotEmpty()) {
+            val batch = pending.take(width)
+            calls += batch.size
+            val replies = coroutineScope {
+                batch.map { id -> async {
+                    try { fetch(id) }
+                    catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                    catch (e: IOException) { if (batch.size == 1) throw e else null }
+                    catch (e: XtreamAuthException) { if (batch.size == 1) throw e else null }
+                } }.awaitAll()
+            }
+            for ((i, id) in batch.withIndex()) {
+                if (id !in pending) continue
+                val (rows, seen) = replies[i] ?: run {
+                    // Retry a rejected concurrent call once, alone. Never publish a partial failed catalogue.
+                    sequential = true
+                    calls++
+                    fetch(id)
+                }
+                result.addAll(rows)
+                if (seen.isNotEmpty() && id !in seen && !seen.containsAll(pending)) {
+                    throw IOException("Xtream returned unrelated categories")
+                }
+                pending.remove(id)
+                pending.removeAll(seen)
+                if (seen.any { it != id }) sequential = true
+            }
+            width = if (sequential) 1 else 2
+        }
+        val ms = (System.nanoTime() - started) / 1_000_000
+        android.util.Log.i("Xtream", "$action: ${ids.size} groups, $calls calls, ${result.size} rows, $ms ms")
         return result
     }
 
     internal suspend fun selectedChannels(ids: Set<String>) =
-        selected(ids, "get_live_streams", XLiveStream.serializer(), { it.categoryId }) { row, id ->
+        selected(ids, "get_live_streams", liveFormat, { it.categoryId }) { row, id ->
             row.toChannel(id)?.copy(categoryRemoteId = id)
         }
 
     internal suspend fun selectedMovies(ids: Set<String>) =
-        selected(ids, "get_vod_streams", XVodStream.serializer(), { it.categoryId }) { row, id ->
+        selected(ids, "get_vod_streams", movieFormat, { it.categoryId }) { row, id ->
             row.toMovie()?.copy(categoryRemoteId = id)
         }
 
     internal suspend fun selectedSeries(ids: Set<String>) =
-        selected(ids, "get_series", XSeries.serializer(), { it.categoryId }) { row, id ->
+        selected(ids, "get_series", seriesFormat, { it.categoryId }) { row, id ->
             row.seriesId?.let { Series(it, id, row.name ?: it, row.cover, yearOf(row.releaseDate), row.rating, unixMs(row.lastModified)) }
         }
 
     override suspend fun liveChannels(): List<Channel> {
-        val all = mappedList("get_live_streams", XLiveStream.serializer()) { it.toChannel() }
+        val all = mappedList("get_live_streams", liveFormat) { it.toChannel() }
         val extra = leftOut(all)
         val result = if (extra.isEmpty()) all else all + extra
         android.util.Log.i("Xtream", "${result.size} live channels, ${result.count { it.archiveDays != null }} with catch-up")
@@ -267,7 +326,7 @@ class XtreamSource(
         val categories = fetchedLiveCategories ?: try { liveCategories() }
             catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { emptyList() }
         val empty = categories.map { it.remoteId }.filter { it !in have }.take(40)
-        suspend fun fetch(id: String) = mappedList("get_live_streams", XLiveStream.serializer(), "category_id" to id) { it.toChannel(id) }
+        suspend fun fetch(id: String) = mappedList("get_live_streams", liveFormat, "category_id" to id) { it.toChannel(id) }
         suspend fun tryFetch(id: String): List<Channel>? =
             try { fetch(id) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { null }
         // Keep concurrency small (two metadata requests, not video streams). Some panels reject concurrent
@@ -296,7 +355,7 @@ class XtreamSource(
         )
     }
 
-    override suspend fun movies() = mappedList("get_vod_streams", XVodStream.serializer()) { it.toMovie() }
+    override suspend fun movies() = mappedList("get_vod_streams", movieFormat) { it.toMovie() }
 
     override suspend fun movieDetail(id: String): MovieDetail {
         val r = call("get_vod_info", XVodInfo.serializer(), "vod_id" to id)
@@ -323,7 +382,7 @@ class XtreamSource(
     }
 
     override suspend fun series() =
-        mappedList("get_series", XSeries.serializer()) { s ->
+        mappedList("get_series", seriesFormat) { s ->
             val id = s.seriesId ?: return@mappedList null
             Series(id, s.categoryId, s.name ?: id, s.cover, yearOf(s.releaseDate), s.rating, unixMs(s.lastModified))
         }

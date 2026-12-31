@@ -88,6 +88,56 @@ class XtreamSourceTest {
         } finally { db.close() }
     }
 
+    @Test fun selectedLiveOverlapsTwoCallsAfterProbeAndKeepsOrder() = runTest {
+        val both = java.util.concurrent.CountDownLatch(2)
+        val overlapped = java.util.concurrent.atomic.AtomicBoolean()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val url = request.requestUrl!!
+                if (url.queryParameter("action") == null) return MockResponse().setBody(fixture(authFixture))
+                val id = url.queryParameter("category_id") ?: return MockResponse().setResponseCode(400)
+                if (id == "2" || id == "3") {
+                    both.countDown()
+                    if (both.await(4, java.util.concurrent.TimeUnit.SECONDS)) overlapped.set(true)
+                }
+                return MockResponse().setBody("""[{"stream_id":$id,"ignored":{"large":[1,2]},"name":"TV $id"}]""")
+            }
+        }
+        val ids = linkedSetOf("1", "2", "3", "4")
+        assertEquals(ids.toList(), source().selectedChannels(ids).map { it.remoteId })
+        assertTrue(overlapped.get())
+        assertEquals(5, server.requestCount)
+    }
+
+    @Test fun mixedPanelReusesFirstResponseWithoutFetchingHiddenGroups() = runTest {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (request.requestUrl!!.queryParameter("action") == null) return MockResponse().setBody(fixture(authFixture))
+                return MockResponse().setBody((1..4).joinToString(prefix = "[", postfix = "]") {
+                    """{"stream_id":$it,"category_id":$it}"""
+                })
+            }
+        }
+        assertEquals(listOf("1", "3", "4"), source().selectedChannels(linkedSetOf("1","3","4")).map { it.remoteId })
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test fun refusedConcurrentRequestRetriesOnlyFailedGroupThenRunsAlone() = runTest {
+        val retried = java.util.concurrent.atomic.AtomicBoolean()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val url = request.requestUrl!!
+                if (url.queryParameter("action") == null) return MockResponse().setBody(fixture(authFixture))
+                val id = url.queryParameter("category_id") ?: return MockResponse().setResponseCode(400)
+                if (id == "2" && !retried.getAndSet(true)) return MockResponse().setResponseCode(403)
+                return MockResponse().setBody("""[{"stream_id":$id,"name":"TV $id"}]""")
+            }
+        }
+        val ids = linkedSetOf("1","2","3","4")
+        assertEquals(ids.toList(), source().selectedChannels(ids).map { it.remoteId })
+        assertEquals(6, server.requestCount)
+    }
+
     @Test fun selectedMoviesRequestEachChosenGroupWithoutBulkFetch() = runTest {
         val src = source()
         val requested = java.util.concurrent.CopyOnWriteArrayList<String>()
