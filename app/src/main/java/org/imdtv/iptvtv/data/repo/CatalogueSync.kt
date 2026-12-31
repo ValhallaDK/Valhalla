@@ -51,6 +51,7 @@ class CatalogueSync(
     private val now: () -> Long = System::currentTimeMillis,
     /** "Match TV language": the language new categories must have to start shown, or null when off. */
     private val keepLanguage: suspend () -> String? = { null },
+    private val onSetupLiveReady: suspend (Long) -> Unit = {},
     /** Settings › Channels › Merge channels and Merge across, read at the end of each live sync. */
     private val mergeOptions: suspend () -> MergeOptions = { MergeOptions(on = false, across = false) },
 ) {
@@ -124,6 +125,11 @@ class CatalogueSync(
         val live = kind(Kind.LIVE, source::liveCategories) { cats ->
             val ids = selection(Kind.LIVE, cats)
             syncLive(providerId, cats, ids?.let { xtream!!.selectedChannels(it) } ?: source.liveChannels(), skipped(cats, ids)) { d, t -> step(Kind.LIVE, "Saving channels", d, t, "") } }
+        if (phase == org.imdtv.iptvtv.data.db.SETUP_IMPORT && live.items > 0) {
+            try { onSetupLiveReady(providerId) }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) { android.util.Log.w("Xtream", "Guide prefetch skipped: ${e.javaClass.simpleName}") }
+        }
         val liveSaved = if (live.items > 0) "${n(live.items)} channels" else ""
         onProgress("Downloading movies…" + if (liveSaved.isEmpty()) "" else " · $liveSaved saved")
         val vod = kind(Kind.MOVIE, source::vodCategories) { cats ->
@@ -260,6 +266,26 @@ class CatalogueSync(
 
     // No transaction around a whole kind (46k channels, 185k movies): new rows go in chunks, rows the provider changed
     // get a provider-columns-only update, unchanged rows aren't written at all, so user writes never wait long.
+    /** New provider rows only, inside the caller's Room transaction. Reuse a statement shape
+     * per full page and stay below the 999 bind limit on older Android TV devices.
+     * Existing rows continue through Room's provider-only updates to preserve user edits.
+     */
+    private fun <T> insertFresh(table: String, columns: String, rows: List<T>, values: (T) -> Array<Any?>) {
+        if (rows.isEmpty()) return
+        val width = columns.count { it == ',' } + 1
+        val page = 900 / width
+        val tuple = List(width) { "?" }.joinToString(",", "(", ")")
+        val sql = "INSERT INTO $table ($columns) VALUES "
+        val full = sql + List(page) { tuple }.joinToString(",")
+        val connection = db.openHelper.writableDatabase
+        for (start in rows.indices step page) {
+            val size = minOf(page, rows.size - start)
+            val args = arrayOfNulls<Any>(size * width)
+            repeat(size) { i -> values(rows[start + i]).copyInto(args, i * width) }
+            connection.execSQL(if (size == page) full else sql + List(size) { tuple }.joinToString(","), args)
+        }
+    }
+
     private suspend fun syncLive(providerId: Long, cats: List<Category>, channels: List<org.imdtv.iptvtv.data.model.Channel>, keepCats: Set<String> = emptySet(), saved: (Int, Int) -> Unit = { _, _ -> }): KindResult {
         val unique = channels.distinctBy { it.remoteId }
         val (allCats, resolve) = withUncategorised(cats, Kind.LIVE, unique.asSequence().map { it.categoryRemoteId })
@@ -282,7 +308,10 @@ class CatalogueSync(
                 }
             }
             if (fresh.isNotEmpty() || changed.isNotEmpty()) db.withTransaction {
-                if (fresh.isNotEmpty()) dao.upsert(fresh)
+                insertFresh("channel", "providerId,categoryId,remoteId,name,logo,number,tvgId,streamUrl,drmType,drmKey,archiveDays,catchupSource,hidden", fresh) {
+                    arrayOf(it.providerId, it.categoryId, it.remoteId, it.name, it.logo, it.number, it.tvgId,
+                        it.streamUrl, it.drmType, it.drmKey, it.archiveDays, it.catchupSource, 0)
+                }
                 if (changed.isNotEmpty()) dao.updateFromProvider(changed)
             }
             saved(to, unique.size)
@@ -322,7 +351,9 @@ class CatalogueSync(
                 }
             }
             if (fresh.isNotEmpty() || changed.isNotEmpty()) db.withTransaction {
-                if (fresh.isNotEmpty()) dao.upsert(fresh)
+                insertFresh("movie", "providerId,categoryId,remoteId,name,poster,year,rating,streamUrl,addedAt", fresh) {
+                    arrayOf(it.providerId, it.categoryId, it.remoteId, it.name, it.poster, it.year, it.rating, it.streamUrl, it.addedAt)
+                }
                 if (changed.isNotEmpty()) dao.updateFromProvider(changed)
             }
             saved(to, unique.size)
@@ -364,7 +395,9 @@ class CatalogueSync(
                 }
             }
             if (fresh.isNotEmpty() || changed.isNotEmpty()) db.withTransaction {
-                if (fresh.isNotEmpty()) dao.upsert(fresh)
+                insertFresh("series", "providerId,categoryId,remoteId,name,poster,year,rating,addedAt", fresh) {
+                    arrayOf(it.providerId, it.categoryId, it.remoteId, it.name, it.poster, it.year, it.rating, it.addedAt)
+                }
                 if (changed.isNotEmpty()) dao.updateFromProvider(changed)
             }
             saved(to, unique.size)

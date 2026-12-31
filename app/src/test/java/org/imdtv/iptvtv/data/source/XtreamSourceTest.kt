@@ -88,6 +88,31 @@ class XtreamSourceTest {
         } finally { db.close() }
     }
 
+    @Test fun broadLiveSelectionStreamsOnceAndAsksOnlyForMissingGroups() = runTest {
+        val requested = java.util.concurrent.CopyOnWriteArrayList<String>()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val url = request.requestUrl!!
+                if (url.queryParameter("action") == null) return MockResponse().setBody(fixture(authFixture))
+                val group = url.queryParameter("category_id")
+                requested.add(group ?: "all")
+                if (group != null) return MockResponse().setBody("""[{"stream_id":66}]""")
+                return MockResponse().setBody((1..6).joinToString(prefix = "[", postfix = "]") {
+                    """{"stream_id":$it,"category_id":$it}"""
+                })
+            }
+        }
+        val src = source()
+        val selected = linkedSetOf("1","2","3","4","5")
+        assertEquals(selected.toList(), src.selectedChannels(selected).map { it.remoteId })
+        assertEquals(listOf("all"), requested.toList())
+        requested.clear()
+        val result = src.selectedChannels(selected + "7")
+        assertEquals(selected.toList() + "66", result.map { it.remoteId })
+        assertEquals("7", result.last().categoryRemoteId)
+        assertEquals(listOf("all","7"), requested.toList())
+    }
+
     @Test fun selectedLiveOverlapsTwoCallsAfterProbeAndKeepsOrder() = runTest {
         val both = java.util.concurrent.CountDownLatch(2)
         val overlapped = java.util.concurrent.atomic.AtomicBoolean()

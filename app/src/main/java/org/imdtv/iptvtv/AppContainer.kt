@@ -107,6 +107,7 @@ class AppContainer(context: Context) {
 
     val catalogueSync: CatalogueSync by lazy {
         CatalogueSync(db, keepLanguage = { if (settings.settings.first().matchTvLanguage) tvLanguage() else null },
+            onSetupLiveReady = { id -> providerRepository.xtreamGuide(id)?.let { epgImporter.prefetch(it, background) } },
             mergeOptions = { with(settings.settings.first()) { org.imdtv.iptvtv.data.repo.MergeOptions(mergeChannels, mergeAcross, mergeBy == org.imdtv.iptvtv.data.settings.MergeBy.RESOLUTION) } })
     }
     val providerRepository: ProviderRepository by lazy {

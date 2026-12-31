@@ -94,6 +94,28 @@ class EpgImporterTest {
         assertEquals("bbc one hd", names.single { it.displayName == "BBC One HD" }.normalisedName)
     }
 
+    @Test fun setupPrefetchIsConsumedOnceAndFilteredOnImport() = runTest {
+        val src = source("/xmltv.php")
+        val xml = "<tv><channel id='a'/><channel id='b'/>" + prog("a", 0) + prog("b", 0) + "</tv>"
+        server.enqueue(MockResponse().setBody(xml))
+        server.enqueue(MockResponse().setResponseCode(400))
+        val loader = importer()
+        loader.prefetch(src, backgroundScope)
+        assertEquals(1, loader.import(src, 7, 1, wantedForRun = { setOf("b") }))
+        assertEquals(1, server.requestCount)
+        assertEquals(1, db.programmeDao().count())
+    }
+
+    @Test fun lateChannelsRestartFromDiskWithoutPublishingPartialBatches() = runTest {
+        val src = source("/xmltv.php")
+        val xml = "<tv><channel id='a'/>" + prog("a", 0) + "<channel id='b'/>" + prog("b", 0) + prog("c", 0) + "</tv>"
+        server.enqueue(MockResponse().setBody(xml))
+        val count = importer().import(src, 7, 1, batchSize = 1, wantedForRun = { rows -> rows.map { it.first }.toSet() })
+        assertEquals(3, count)
+        assertEquals(3, db.programmeDao().count())
+        assertEquals(1, server.requestCount)
+    }
+
     private fun prog(ch: String, i: Int): String {
         val s = now + i * 60_000L
         return "<programme start=\"${fmt.format(Instant.ofEpochMilli(s))} +0000\" stop=\"${fmt.format(Instant.ofEpochMilli(s + 60_000))} +0000\" channel=\"$ch\"><title>$ch$i</title></programme>"

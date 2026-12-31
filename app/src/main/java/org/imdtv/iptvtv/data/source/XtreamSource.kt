@@ -292,7 +292,35 @@ class XtreamSource(
         return result
     }
 
-    internal suspend fun selectedChannels(ids: Set<String>) =
+    /** Above two pairs of requests, try the panel's single live listing first.
+     * Drop excluded rows immediately. Some panels require explicit requests for missing groups.
+     * Keep movie and series requests scoped: those libraries can be much larger than live TV.
+     */
+    internal suspend fun selectedChannels(ids: Set<String>): List<Channel> {
+        if (ids.size <= 4) return channelsByGroup(ids)
+        val start = System.nanoTime()
+        val rows = try {
+            mappedList("get_live_streams", liveFormat) { row ->
+                if (row.categoryId in ids) row.toChannel() else null
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (e !is IOException && e !is XtreamAuthException && e !is kotlinx.serialization.SerializationException) throw e
+            currentCoroutineContext().ensureActive()
+            android.util.Log.i("Xtream", "Live listing unavailable; using selected categories")
+            return channelsByGroup(ids)
+        }
+        val present = rows.mapNotNullTo(HashSet()) { it.categoryRemoteId }
+        val missing = ids - present
+        val ms = (System.nanoTime() - start) / 1_000_000
+        android.util.Log.i("Xtream", "Live listing: ${rows.size} kept, ${present.size}/${ids.size} groups in $ms ms")
+        if (missing.isEmpty()) return rows
+        val extra = channelsByGroup(missing)
+        return if (extra.isEmpty()) rows else rows + extra
+    }
+
+    private suspend fun channelsByGroup(ids: Set<String>) =
         selected(ids, "get_live_streams", liveFormat, { it.categoryId }) { row, id ->
             row.toChannel(id)?.copy(categoryRemoteId = id)
         }

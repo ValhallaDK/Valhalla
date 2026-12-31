@@ -5,6 +5,8 @@ import org.imdtv.iptvtv.data.db.login
 
 import android.util.Log
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.currentCoroutineContext
@@ -69,6 +71,104 @@ class EpgImporter(
     // Downloads may overlap, but only one directory, parser and programme batch may occupy RAM.
     private val saveGate = kotlinx.coroutines.sync.Mutex()
 
+    private class Pending(
+        val source: EpgSourceEntity,
+        val provider: org.imdtv.iptvtv.data.db.ProviderEntity,
+        val file: File,
+        val result: kotlinx.coroutines.Deferred<Boolean>,
+    ) {
+        fun discard() {
+            result.cancel()
+            result.invokeOnCompletion { file.delete() }
+        }
+    }
+
+    private var pending: Pending? = null
+
+    /** First setup only. Overlap the server's XMLTV preparation with VOD transfer.
+     * Parsing and writes still run under the normal worker's memory and database gates.
+     */
+    suspend fun prefetch(source: EpgSourceEntity, scope: kotlinx.coroutines.CoroutineScope) {
+        val provider = db.providerDao().get(source.providerId) ?: return
+        val file = File.createTempFile("epg-warm-", ".xml")
+        val task = scope.async(Dispatchers.IO, start = kotlinx.coroutines.CoroutineStart.LAZY) {
+            try {
+                download(source, file, {})
+                true
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                file.delete()
+                false
+            }
+        }
+        val slot = Pending(source, provider.copy(lastSync = null, setupPhase = 0), file, task)
+        synchronized(this) {
+            pending?.discard()
+            pending = slot
+        }
+        task.start()
+        scope.launch {
+            try {
+                task.join()
+                kotlinx.coroutines.delay(600_000L)
+            } finally {
+                synchronized(this@EpgImporter) {
+                    if (pending === slot) {
+                        pending = null
+                        slot.discard()
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun download(source: EpgSourceEntity, file: File, onDownloading: suspend (Long) -> Unit) {
+        val context = currentCoroutineContext()
+        val provider = db.providerDao().get(source.providerId)
+        val url = withLogin(source.url, provider?.login())
+        // The playlist's own user agent on its own server only; no-cache: a cache in between may hold an old guide (#76, not proven).
+        val agent = provider?.userAgent?.takeIf { hostOf(source.url) == hostOf(provider.url) }
+        val request = Request.Builder().url(url).header("Cache-Control", "no-cache").apply { agent?.let { header("User-Agent", it) } }.build()
+        val xtream = isXtreamXmltvUrl(source.url)
+        val client = if (xtream) xtreamHttp else http
+        // Avoid three long attempts at a panel that is already struggling to build its guide.
+        val waits = if (xtream) listOf(2_000L) else listOf(2_000L, 5_000L)
+        // A panel waiting for headers must never occupy the single guide-processing thread.
+        withContext(Dispatchers.IO) {
+            retryNetwork(logUrl(source.url), waits) {
+                context.ensureActive()
+                onDownloading(0L)
+                client.newCall(request).withCancellableResponse { resp ->
+                    if (resp.code in listOf(408, 500, 502, 503, 504)) throw EpgTransientHttpError(resp.code)
+                    if (!resp.isSuccessful) throw IOException("EPG request failed: HTTP ${resp.code} ${resp.message}")
+                    // For Send logs (#76): an old guide, from the provider or a cache on the way?
+                    Log.i(TAG, "Guide answer ${logUrl(source.url)}: agent ${if (agent == null) "default" else "playlist's"}, " +
+                        listOf("Date", "Last-Modified", "Age", "Cache-Control", "CF-Cache-Status", "Server").mapNotNull { h -> resp.header(h)?.let { "$h: $it" } }.joinToString("; "))
+                    val input = resp.body?.source() ?: throw IOException("EPG returned no response body")
+                    file.sink().buffer().use { output ->
+                        val buffer = Buffer()
+                        var bytes = 0L
+                        var lastReport = System.nanoTime()
+                        while (true) {
+                            context.ensureActive()
+                            val count = input.read(buffer, 64 * 1024L)
+                            if (count < 0) break
+                            output.write(buffer, count)
+                            bytes += count
+                            val clock = System.nanoTime()
+                            if (clock - lastReport >= 2_000_000_000L) {
+                                onDownloading(bytes)
+                                lastReport = clock
+                            }
+                        }
+                        onDownloading(bytes)
+                    }
+                }
+            }
+        }
+    }
+
     /** Returns the number of programmes stored. */
     suspend fun import(source: EpgSourceEntity, daysToKeep: Int, pastDays: Int, batchSize: Int = 2000, /** Keep catch-up channels' programmes as far back as their archive goes (#75). */ catchUp: Boolean = false,
                /** Reuse one visible-channel snapshot during a provider's multi-source refresh. */ wantedForRun: ((List<Pair<String, String>>) -> Set<String>)? = null,
@@ -82,48 +182,18 @@ class EpgImporter(
             // Spool to a temp file first so the DB write lock is never held during network I/O.
             val file = File.createTempFile("epg-${source.id}-", ".xml")
             try {
-                val provider = db.providerDao().get(source.providerId)
-                val url = withLogin(source.url, provider?.login())
-                // The playlist's own user agent on its own server only; no-cache: a cache in between may hold an old guide (#76, not proven).
-                val agent = provider?.userAgent?.takeIf { hostOf(source.url) == hostOf(provider.url) }
-                val request = Request.Builder().url(url).header("Cache-Control", "no-cache").apply { agent?.let { header("User-Agent", it) } }.build()
-                val xtream = isXtreamXmltvUrl(source.url)
-                val client = if (xtream) xtreamHttp else http
-                // Avoid three long attempts at a panel that is already struggling to build its guide.
-                val waits = if (xtream) listOf(2_000L) else listOf(2_000L, 5_000L)
-                // A panel waiting for headers must never occupy the single guide-processing thread.
-                withContext(Dispatchers.IO) {
-                    retryNetwork(logUrl(source.url), waits) {
-                        context.ensureActive()
-                        onDownloading(0L)
-                        client.newCall(request).withCancellableResponse { resp ->
-                            if (resp.code in listOf(408, 500, 502, 503, 504)) throw EpgTransientHttpError(resp.code)
-                            if (!resp.isSuccessful) throw IOException("EPG request failed: HTTP ${resp.code} ${resp.message}")
-                            // For Send logs (#76): an old guide, from the provider or a cache on the way?
-                            Log.i(TAG, "Guide answer ${logUrl(source.url)}: agent ${if (agent == null) "default" else "playlist's"}, " +
-                                listOf("Date", "Last-Modified", "Age", "Cache-Control", "CF-Cache-Status", "Server").mapNotNull { h -> resp.header(h)?.let { "$h: $it" } }.joinToString("; "))
-                            val input = resp.body?.source() ?: throw IOException("EPG returned no response body")
-                            file.sink().buffer().use { output ->
-                                val buffer = Buffer()
-                                var bytes = 0L
-                                var lastReport = System.nanoTime()
-                                while (true) {
-                                    context.ensureActive()
-                                    val count = input.read(buffer, 64 * 1024L)
-                                    if (count < 0) break
-                                    output.write(buffer, count)
-                                    bytes += count
-                                    val clock = System.nanoTime()
-                                    if (clock - lastReport >= 2_000_000_000L) {
-                                        onDownloading(bytes)
-                                        lastReport = clock
-                                    }
-                                }
-                                onDownloading(bytes)
-                            }
-                        }
-                    }
+                val cached = synchronized(this@EpgImporter) {
+                    pending?.takeIf { it.source.id == source.id }?.also { pending = null }
                 }
+                val usable = cached != null && cached.source.url == source.url &&
+                    cached.provider == db.providerDao().get(source.providerId)?.let { it.copy(lastSync = null, setupPhase = 0) }
+                if (cached != null && !usable) cached.discard()
+                val reused = if (cached == null || !usable) false else try {
+                    cached.result.await() && cached.file.renameTo(file)
+                } finally {
+                    cached.discard()
+                }
+                if (reused) onDownloading(file.length()) else download(source, file, onDownloading)
                 Log.i(TAG, "Downloaded ${logUrl(source.url)}: ${file.length() / 1024} KB in ${now() - t} ms")
                 saveGate.withLock {
                     onSaving()
@@ -131,7 +201,15 @@ class EpgImporter(
                     val shown = db.epgDao().source(source.id)?.gen ?: return@withLock 0
                     val archive = if (!catchUp) emptyMap() else db.epgDao().archiveDays(source.id).associate { it.id to t - minOf(it.days, MAX_ARCHIVE_DAYS) * DAY }
                     val choose = wantedForRun ?: wanted?.invoke(source.providerId)
-                    // Xtream feeds may interleave channels and programmes, or use IDs without channel elements.
+                    // Most XMLTV feeds declare all channels first. Avoid scanning every programme twice.
+                    // Retry locally for irregular feeds; the unpublished generation is cleared by importFile.
+                    if (wantedForRun != null && isXtreamXmltvUrl(source.url)) {
+                        try {
+                            return@withLock importFile(source, shown, file, from, to, t, batchSize, archive, choose) { context.ensureActive() }
+                        } catch (_: NeedsDirectory) {
+                            Log.i(TAG, "Non-standard XMLTV order, indexing the downloaded file")
+                        }
+                    }
                     // Read the complete directory first, so a massive feed never falls back to storing all channels.
                     val directory = if (choose != null) channelDirectory(source.id, file) { context.ensureActive() } else null
                     importFile(source, shown, file, from, to, t, batchSize, archive, choose, directory) { context.ensureActive() }
@@ -169,6 +247,8 @@ class EpgImporter(
      * source to it in one tiny transaction and drops the old one in small deletes: user writes (favourites, hides…)
      * never wait behind a whole import, and the guide never shows a half-imported source.
      */
+    private class NeedsDirectory : Exception()
+
     private fun importFile(source: EpgSourceEntity, shown: Int, file: File, from: Long, to: Long, t: Long, batchSize: Int, archiveFrom: Map<String, Long>,
                            wanted: ((List<Pair<String, String>>) -> Set<String>)? = null,
                            directory: List<EpgChannelEntity>? = null, checkActive: () -> Unit): Int =
@@ -185,29 +265,31 @@ class EpgImporter(
             if (directory != null) Log.i(TAG, "${logUrl(source.url)}: keeping programmes for ${keep?.size ?: directory.size} of ${directory.distinctBy { it.xmltvId }.size} channels")
             val genres = HashMap<String, IntArray>() // per channel, its programmes by Genre
             val known = HashMap<List<String>, org.imdtv.iptvtv.data.repo.Genre?>() // a guide repeats a few hundred sets of categories
+            val declared = HashSet<String>()
             val skipped = parser.parseSelected(
                 body,
                 onChannel = channel@{ c ->
                     checkActive()
                     if (directory != null) return@channel
-                    // A channel after the first programme: this guide puts each channel's programmes after it (1.3 dropped every
-                    // channel but the first), so it is stored whole, as before 1.3.
-                    if (keep != null && keep !== ALL) { keep = ALL; Log.i(TAG, "${logUrl(source.url)}: channels and programmes interleaved, keeping all") }
+                    if (keep != null) throw NeedsDirectory()
+                    if (wanted != null) declared += c.id
                     // A channel with no display-name is still matchable by id.
                     c.displayNames.distinct().ifEmpty { listOf(c.id) }.forEach { n ->
                         channels += EpgChannelEntity(source.id, c.id, n, simpleNormalise(n), c.icon)
                     }
                 },
-                // The first pass has the complete channel directory, even for interleaved feeds.
-                // Reject hidden channels before parsing dates or allocating programme metadata.
-                acceptChannel = { channel -> checkActive(); directory == null || keep?.contains(channel) != false },
+                acceptChannel = { channel ->
+                    checkActive()
+                    if (directory == null && wanted != null) {
+                        if (channel !in declared) throw NeedsDirectory()
+                        if (keep == null) keep = wanted(channels.map { it.xmltvId to it.displayName })
+                    }
+                    keep?.contains(channel) != false
+                },
                 acceptProgramme = { channel, start, stop ->
                     checkActive()
                     if (stop > latest) latest = stop
-                    // At the first valid programme every channel has normally been read (XMLTV lists them first).
-                    if (directory == null && keep == null && wanted != null && channels.isNotEmpty()) keep = wanted(channels.map { it.xmltvId to it.displayName })
-                        .also { Log.i(TAG, "${logUrl(source.url)}: ${it.size} of ${channels.distinctBy { c -> c.xmltvId }.size} channels may be shown") }
-                    (keep === ALL || keep?.contains(channel) != false) && stop >= minOf(from, archiveFrom[channel] ?: from) && start <= to
+                    stop >= minOf(from, archiveFrom[channel] ?: from) && start <= to
                 },
                 onProgramme = { p ->
                     if (p.categories.isNotEmpty()) known.getOrPut(p.categories) { org.imdtv.iptvtv.data.repo.programmeGenre(p.categories) }
@@ -247,8 +329,6 @@ class EpgImporter(
         fun logUrl(url: String) = url.substringBefore('?')
         private fun hostOf(url: String) = runCatching { java.net.URI(url).host }.getOrNull()
         private const val MAX_ARCHIVE_DAYS = 7
-        /** [importFile]'s keep set once a guide turns out interleaved: every channel. */
-        private val ALL: Set<String> = HashSet()
         private const val DAY = 86_400_000L
 
         /** Gzip is detected by magic bytes, not by URL or headers. */

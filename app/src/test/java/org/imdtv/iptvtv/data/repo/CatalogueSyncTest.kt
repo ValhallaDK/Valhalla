@@ -37,6 +37,20 @@ class CatalogueSyncTest {
     @Before fun setUp() { db = inMemoryDb(); sync = CatalogueSync(db) }
     @After fun tearDown() { db.close() }
 
+    @Test fun bulkInsertAcrossTransactionsPreservesOrderAndStableIds() = runTest {
+        val p = db.insertTestProvider()
+        val src = FakeSource(liveCats = listOf(live("5", "DK| Sport")),
+            channels = (1..2101).map { channel("$it", "TV $it", number = it) })
+        sync.sync(p, src)
+        val before = db.channelDao().byProvider(p).sortedBy { it.id }
+        assertEquals((1..2101).map { it.toString() }, before.map { it.remoteId })
+        src.channels = src.channels + channel("2102", "TV 2102", number = 2102)
+        sync.sync(p, src)
+        val after = db.channelDao().byProvider(p).sortedBy { it.id }
+        assertEquals(before.map { it.id }, after.dropLast(1).map { it.id })
+        assertEquals(2102, after.last().number)
+    }
+
     @Test fun categoryDiscoveryPrecedesItemsAndPreservesSavedChoices() = runTest {
         val p = db.insertTestProvider()
         db.providerDao().setSetupPhase(p, org.imdtv.iptvtv.data.db.SETUP_CHOOSE)
