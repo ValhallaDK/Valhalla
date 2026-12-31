@@ -204,7 +204,7 @@ class VodViewModel(private val app: Application) : AndroidViewModel(app) {
                 // Continue watching is a category too, so every theme's rows, rails and lists show it first.
                 listOfNotNull(cont.takeIf { it.isNotEmpty() }?.let { RailCategory(CategoryEntity(CONTINUE_ID, p, k, "", app.getString(R.string.vod_continue_watching)), it.size) },
                     // #201: the newest titles of every shown category.
-                    shown.takeIf { recent && it.isNotEmpty() }?.let { l -> RailCategory(CategoryEntity(RECENT_ID, p, k, "", app.getString(R.string.vod_recently_added)), minOf(l.sumOf { it.count }, GRID_LIMIT)) }) + shown
+                    shown.takeIf { recent && it.isNotEmpty() }?.let { l -> RailCategory(CategoryEntity(RECENT_ID, p, k, "", app.getString(R.string.vod_recently_added)), l.sumOf { it.count }) }) + shown
             }.let { base -> combine(base, auto, c.autoLibrary.genreNames) { l, a0, names -> val a = a0.takeIf { it.kind == k } ?: Auto()
                 // Trending, then the genres A–Z, after Continue watching and Recently added.
                 val extra = listOfNotNull(a.trending.takeIf { it.isNotEmpty() }?.let { RailCategory(CategoryEntity(TRENDING_ID, p, k, "", app.getString(R.string.vod_trending)), it.size) }) +
@@ -248,6 +248,13 @@ class VodViewModel(private val app: Application) : AndroidViewModel(app) {
     }
     /** #134: All shows one grid (Settings › Movies & Series › All as one list). */
     val allOneList: StateFlow<Boolean> = c.settings.settings.map { it.vodAllOneList }.distinctUntilChanged().stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    fun openLibrary() {
+        val p = provider.value ?: return
+        val k = kind.value
+        val title = app.getString(if (k == Kind.MOVIE) R.string.vod_all_movies else R.string.vod_all_series)
+        gridCategory.value = CategoryEntity(LIBRARY_ID, p.id, k, "", title)
+    }
+
     private val pageRequest = MutableStateFlow<Pair<Long?, Int>?>(null)
 
     fun moreGridItems(categoryId: Long?, loaded: Int) {
@@ -260,36 +267,42 @@ class VodViewModel(private val app: Application) : AndroidViewModel(app) {
             when {
                 cat?.id == CONTINUE_ID -> continueWatching
                 cat == null && !one -> flowOf(emptyList())
-                cat != null && cat.id < 0 -> kotlinx.coroutines.flow.flow { emit(inCategory(cat.id, GRID_LIMIT)) }
+                cat != null && cat.id == TRENDING_ID -> kotlinx.coroutines.flow.flow { emit(inCategory(cat.id, Int.MAX_VALUE)) }
                 else -> kotlinx.coroutines.flow.flow {
                     val k = cat?.kind ?: kind.value
-                    val sort = c.settings.settings.first().vodSort.name
-                    val ids = cats.map { it.category.id }.filter { it >= 0 }
+                    val sort = if (cat?.id == RECENT_ID) "ADDED" else c.settings.settings.first().vodSort.name
+                    val owner = cat?.providerId ?: cats.firstOrNull { it.category.kind == k && it.category.id >= 0 }?.category?.providerId
+                    val genreIds = cat?.takeIf { it.id <= GENRE_BASE }?.let {
+                        autoFor(k).genres[(GENRE_BASE - it.id).toInt()].orEmpty()
+                    }
                     val seen = HashSet<Long>()
                     var offset = 0
                     var loaded = emptyList<VodItem>()
                     val previous = maxOf(gridSnapshot(cat?.id, k), pageRequest.value?.takeIf { it.first == cat?.id }?.second ?: 0)
                     while (true) {
-                        val page = if (k == Kind.MOVIE) {
+                        val page = if (genreIds != null) {
+                            items(k, genreIds.subList(offset, minOf(genreIds.size, offset + PAGE_SIZE)))
+                        } else if (k == Kind.MOVIE) {
                             val dao = c.db.movieDao()
                             when {
-                                cat != null -> dao.inCategory(cat.id, PAGE_SIZE, sort, offset)
-                                ids.isEmpty() -> emptyList()
-                                else -> dao.inCategories(ids, PAGE_SIZE, sort, offset)
+                                cat != null && cat.id >= 0 -> dao.inCategory(cat.id, PAGE_SIZE, sort, offset)
+                                owner == null -> emptyList()
+                                else -> dao.libraryPage(owner, PAGE_SIZE, sort, offset)
                             }.map { it.item() }
                         } else {
                             val dao = c.db.seriesDao()
                             when {
-                                cat != null -> dao.inCategory(cat.id, PAGE_SIZE, sort, offset)
-                                ids.isEmpty() -> emptyList()
-                                else -> dao.inCategories(ids, PAGE_SIZE, sort, offset)
+                                cat != null && cat.id >= 0 -> dao.inCategory(cat.id, PAGE_SIZE, sort, offset)
+                                owner == null -> emptyList()
+                                else -> dao.libraryPage(owner, PAGE_SIZE, sort, offset)
                             }.map { it.item() }
                         }
-                        offset += page.size
+                        offset += if (genreIds == null) page.size else PAGE_SIZE
+                        val end = if (genreIds == null) page.size < PAGE_SIZE else offset >= genreIds.size
                         loaded = loaded + page.filter { seen.add(it.id) }
-                        if (loaded.size < previous && page.size == PAGE_SIZE) continue
+                        if (!end && (loaded.size < previous || page.isEmpty())) continue
                         emit(loaded)
-                        if (page.size < PAGE_SIZE) break
+                        if (end) break
                         pageRequest.first { it != null && it.first == cat?.id && it.second >= loaded.size }
                     }
                 }
@@ -364,13 +377,14 @@ class VodViewModel(private val app: Application) : AndroidViewModel(app) {
             categories.collect { list ->
                 pendingGrid?.let { p -> list.find { it.category.id == p.id }?.let { gridCategory.value = it.category; pendingGrid = null } }
                 // shortcut: a media server's grid (openOther) stays open even if that server is removed meanwhile; check otherPlaylists if that bites.
-                gridCategory.value?.let { g -> if (g.id != serverGrid && list.none { it.category.id == g.id }) gridCategory.value = null }
+                gridCategory.value?.let { g -> if (g.id != serverGrid && list.none { it.category.id == g.id || (g.id == LIBRARY_ID && it.category.providerId == g.providerId && it.category.kind == g.kind && it.category.id >= 0) }) gridCategory.value = null }
             }
         }
     }
 
     fun setKind(k: Kind) {
         if (kind.value == k) return
+        pageRequest.value = null
         kind.value = k
         gridCategory.value = null
         focused.value = null
@@ -579,6 +593,7 @@ class VodViewModel(private val app: Application) : AndroidViewModel(app) {
         /** The Continue watching pseudo-category (not a row in the category table). */
         const val CONTINUE_ID = -2L
         /** #201 Recently added pseudo-category. */
+        const val LIBRARY_ID = -5L
         const val RECENT_ID = -3L
         /** Trending (TMDB) pseudo-category. */
         const val TRENDING_ID = -4L

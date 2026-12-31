@@ -294,7 +294,7 @@ class XtreamSource(
 
     /** Above two pairs of requests, try the panel's single live listing first.
      * Drop excluded rows immediately. Some panels require explicit requests for missing groups.
-     * Keep movie and series requests scoped: those libraries can be much larger than live TV.
+     * Movies and series use their own library policy below.
      */
     internal suspend fun selectedChannels(ids: Set<String>): List<Channel> {
         if (ids.size <= 4) return channelsByGroup(ids)
@@ -325,13 +325,41 @@ class XtreamSource(
             row.toChannel(id)?.copy(categoryRemoteId = id)
         }
 
+    /** Prefer the same full VOD listings as an unfiltered playlist. Some panels truncate
+     * per-category results. Exclude hidden rows before constructing local catalogue items.
+     * Panels with category-only content still get a request for each absent selected group.
+     */
+    private suspend fun <T, R : Any> library(
+        ids: Set<String>, action: String, format: RowFormat<T>,
+        category: (T) -> String?, convert: (T, String) -> R?,
+    ): List<R> {
+        if (ids.isEmpty()) return emptyList()
+        val missing = LinkedHashSet(ids)
+        val rows = try {
+            mappedList(action, format) { row ->
+                val id = category(row)
+                if (id == null || id !in ids) null
+                else convert(row, id)?.also { missing.remove(id) }
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (e !is IOException && e !is XtreamAuthException && e !is kotlinx.serialization.SerializationException) throw e
+            currentCoroutineContext().ensureActive()
+            return selected(ids, action, format, category, convert)
+        }
+        if (missing.isEmpty()) return rows
+        val extra = selected(missing, action, format, category, convert)
+        return if (extra.isEmpty()) rows else rows + extra
+    }
+
     internal suspend fun selectedMovies(ids: Set<String>) =
-        selected(ids, "get_vod_streams", movieFormat, { it.categoryId }) { row, id ->
+        library(ids, "get_vod_streams", movieFormat, { it.categoryId }) { row, id ->
             row.toMovie()?.copy(categoryRemoteId = id)
         }
 
     internal suspend fun selectedSeries(ids: Set<String>) =
-        selected(ids, "get_series", seriesFormat, { it.categoryId }) { row, id ->
+        library(ids, "get_series", seriesFormat, { it.categoryId }) { row, id ->
             row.seriesId?.let { Series(it, id, row.name ?: it, row.cover, yearOf(row.releaseDate), row.rating, unixMs(row.lastModified)) }
         }
 

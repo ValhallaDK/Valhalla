@@ -51,6 +51,23 @@ class CatalogueSyncTest {
         assertEquals(2102, after.last().number)
     }
 
+    @Test fun completeLibrariesPageMoviesAndSeriesWithoutHiddenCategories() = runTest {
+        val p = db.insertTestProvider()
+        val src = FakeSource(
+            vodCats = listOf("7","8").map { org.imdtv.iptvtv.data.model.Category(it, "Movies $it", Kind.MOVIE) },
+            movieList = (1..747).map { Movie("$it", if (it <= 745) "7" else "8", "Film", null, 2020, null, "http://h/$it") },
+            seriesList = (1..746).map { org.imdtv.iptvtv.data.model.Series("$it", null, "Series", null, null, null) })
+        sync.sync(p, src)
+        val hidden = db.categoryDao().byRemoteIds(p, Kind.MOVIE).single { it.remoteId == "8" }
+        db.categoryDao().setHidden(hidden.id, true)
+        val movies = (0 until 745 step 140).flatMap { db.movieDao().libraryPage(p, 140, "AZ", it) }
+        val series = (0 until 746 step 140).flatMap { db.seriesDao().libraryPage(p, 140, "ADDED", it) }
+        assertEquals((1..745).map { it.toString() }, movies.map { it.remoteId })
+        assertEquals(746, series.distinctBy { it.id }.size)
+        db.categoryDao().setHidden(hidden.id, false)
+        assertEquals(7, db.movieDao().libraryPage(p, 140, "AZ", 740).size)
+    }
+
     @Test fun categoryPagesReachPastSixHundredWithDuplicateTitles() = runTest {
         val p = db.insertTestProvider()
         val src = FakeSource(

@@ -438,7 +438,7 @@ data class AppSettings(
     /** Movies & Series › Show Movies & Series tabs (#95): off for live-TV-only use. */
     val vodTabs: Boolean = true,
     /** #134: Movies and Series' All is one poster grid of every shown category, in [vodSort] order, instead of a row per category. */
-    val vodAllOneList: Boolean = false,
+    val vodAllOneList: Boolean = true,
     /** Movie and series titles without a leading tag such as "TOP - ", "NF | " or "UK: " (user, 22 Dec). */
     val vodTidyTitles: Boolean = false,
     /** #176: playlist ids in the user's order (Move up/down), comma-separated; the rest follow by name. Per box: not backed up (ids differ). */

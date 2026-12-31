@@ -415,6 +415,12 @@ abstract class MovieDao {
               ORDER BY CASE :sort WHEN 'AZ' THEN name END, CASE :sort WHEN 'ADDED' THEN addedAt END DESC, id LIMIT :limit OFFSET :offset""")
     abstract suspend fun inCategory(categoryId: Long, limit: Int, sort: String, offset: Int = 0): List<MovieEntity>
     /** #134: All as one list, over the shown categories. */
+    /** Page the entire visible library without binding a potentially enormous list of category IDs. */
+    @Query("""SELECT * FROM movie WHERE providerId = :providerId AND categoryId IN
+              (SELECT id FROM category WHERE providerId = :providerId AND kind = 'MOVIE' AND hidden = 0)
+              ORDER BY CASE :sort WHEN 'AZ' THEN name END, CASE :sort WHEN 'ADDED' THEN addedAt END DESC, id LIMIT :limit OFFSET :offset""")
+    abstract suspend fun libraryPage(providerId: Long, limit: Int, sort: String, offset: Int): List<MovieEntity>
+
     @Query("""SELECT * FROM movie WHERE categoryId IN (:categoryIds)
               ORDER BY CASE :sort WHEN 'AZ' THEN name END, CASE :sort WHEN 'ADDED' THEN addedAt END DESC, id LIMIT :limit OFFSET :offset""")
     abstract suspend fun inCategories(categoryIds: List<Long>, limit: Int, sort: String, offset: Int = 0): List<MovieEntity>
@@ -468,6 +474,12 @@ abstract class SeriesDao {
               ORDER BY CASE :sort WHEN 'AZ' THEN name END, CASE :sort WHEN 'ADDED' THEN addedAt END DESC, id LIMIT :limit OFFSET :offset""")
     abstract suspend fun inCategory(categoryId: Long, limit: Int, sort: String, offset: Int = 0): List<SeriesEntity>
     /** #134: All as one list, over the shown categories. */
+    /** Page the entire visible library without binding a potentially enormous list of category IDs. */
+    @Query("""SELECT * FROM series WHERE providerId = :providerId AND categoryId IN
+              (SELECT id FROM category WHERE providerId = :providerId AND kind = 'SERIES' AND hidden = 0)
+              ORDER BY CASE :sort WHEN 'AZ' THEN name END, CASE :sort WHEN 'ADDED' THEN addedAt END DESC, id LIMIT :limit OFFSET :offset""")
+    abstract suspend fun libraryPage(providerId: Long, limit: Int, sort: String, offset: Int): List<SeriesEntity>
+
     @Query("""SELECT * FROM series WHERE categoryId IN (:categoryIds)
               ORDER BY CASE :sort WHEN 'AZ' THEN name END, CASE :sort WHEN 'ADDED' THEN addedAt END DESC, id LIMIT :limit OFFSET :offset""")
     abstract suspend fun inCategories(categoryIds: List<Long>, limit: Int, sort: String, offset: Int = 0): List<SeriesEntity>

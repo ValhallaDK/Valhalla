@@ -49,7 +49,7 @@ class XtreamSourceTest {
         server.start()
     }
 
-    @Test fun selectedCatalogueUsesOnlyChosenCategoryRequestsAndKeepsHiddenGroups() = runTest {
+    @Test fun selectedCatalogueFiltersFullVodResponsesAndKeepsHiddenGroups() = runTest {
         val db = org.imdtv.iptvtv.data.db.inMemoryDb()
         try {
             val p = db.insertTestProvider()
@@ -84,7 +84,10 @@ class XtreamSourceTest {
                 .filter { it.queryParameter("action") in setOf("get_live_streams", "get_vod_streams", "get_series") }
             assertEquals(1, requests.count { it.queryParameter("action") == "get_vod_streams" })
             assertEquals(5, requests.size)
-            assertTrue(requests.all { it.queryParameter("category_id") == "1" })
+            assertTrue(requests.all {
+                if (it.queryParameter("action") == "get_live_streams") it.queryParameter("category_id") == "1"
+                else it.queryParameter("category_id") == null
+            })
         } finally { db.close() }
     }
 
@@ -163,7 +166,31 @@ class XtreamSourceTest {
         assertEquals(6, server.requestCount)
     }
 
-    @Test fun selectedMoviesRequestEachChosenGroupWithoutBulkFetch() = runTest {
+    @Test fun fullLibrariesKeepEverySelectedTitleAndRecoverMissingCategories() = runTest {
+        val src = source()
+        val calls = java.util.concurrent.CopyOnWriteArrayList<String>()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val url = request.requestUrl!!
+                val action = url.queryParameter("action") ?: return MockResponse().setBody(fixture(authFixture))
+                val field = if (action == "get_series") "series_id" else "stream_id"
+                val category = url.queryParameter("category_id")
+                calls.add("$action/$category")
+                if (category != null) return MockResponse().setBody("""[{"$field":999,"category_id":"$category"}]""")
+                return MockResponse().setBody((1..752).joinToString(prefix = "[", postfix = "]") {
+                    val group = if (it <= 750) 7 else 8
+                    """{"$field":$it,"name":"Title $it","category_id":$group}"""
+                })
+            }
+        }
+        val visible = linkedSetOf("7", "9")
+        val expected = (1..750).map { it.toString() } + "999"
+        assertEquals(expected, src.selectedMovies(visible).map { it.remoteId })
+        assertEquals(expected, src.selectedSeries(visible).map { it.remoteId })
+        assertEquals(listOf("get_vod_streams/null","get_vod_streams/9","get_series/null","get_series/9"), calls.toList())
+    }
+
+    @Test fun selectedMoviesFallBackToChosenGroupsWhenBulkIsRejected() = runTest {
         val src = source()
         val requested = java.util.concurrent.CopyOnWriteArrayList<String>()
         server.dispatcher = object : Dispatcher() {

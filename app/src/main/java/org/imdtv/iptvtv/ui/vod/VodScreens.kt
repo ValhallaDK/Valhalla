@@ -37,6 +37,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import kotlinx.coroutines.flow.first
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -213,7 +214,16 @@ fun VodHomeScreen(vm: VodViewModel, nav: @Composable () -> Unit, onOpen: (VodIte
                 } }
             } else if (gridCat != null || allOneList) Column {
                 // The category's name, styled like a row title, stays above the grid while it scrolls.
-                val total = cats.find { it.category.id == gridCat?.id }?.count
+                val total = if (gridCat == null || gridCat?.id == VodViewModel.LIBRARY_ID)
+                    cats.filter { it.category.id >= 0 }.sumOf { it.count }
+                else cats.find { it.category.id == gridCat?.id }?.count
+                LaunchedEffect(gridState, grid.size, gridCat?.id) {
+                    if (grid.isNotEmpty()) {
+                        androidx.compose.runtime.snapshotFlow { gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
+                            .first { it >= 0 && it >= grid.size - 28 }
+                        vm.moreGridItems(gridCat?.id, grid.size)
+                    }
+                }
                 val heading = gridCat?.name ?: stringResource(if (kind == Kind.MOVIE) R.string.vod_all_movies else R.string.vod_all_series)
                 Text(if (total != null) "$heading  ·  $total" else heading, fontSize = 14.sp, lineHeight = 18.sp,
                     maxLines = 1, fontWeight = FontWeight.SemiBold, color = Color.White, modifier = Modifier.height(ROW_TITLE))
@@ -222,9 +232,6 @@ fun VodHomeScreen(vm: VodViewModel, nav: @Composable () -> Unit, onOpen: (VodIte
                     state = gridState, modifier = Modifier.fillMaxSize().offset(x = (-8).dp)) {
                     val home = back?.index?.takeIf { it < grid.size } ?: 0
                     itemsIndexed(grid, key = { _, it -> it.id }) { i, item ->
-                        if (i == grid.size - 28) LaunchedEffect(gridCat?.id, grid.size) {
-                            vm.moreGridItems(gridCat?.id, grid.size)
-                        }
                         if (i == home) claim()
                         Poster(item, Modifier.then(if (i == home) Modifier.focusRequester(firstItem) else Modifier)
                             .onPreviewKeyEvent { i % 7 == 0 && railLeft(it) },
@@ -282,7 +289,7 @@ fun VodHomeScreen(vm: VodViewModel, nav: @Composable () -> Unit, onOpen: (VodIte
         val activeTitle = vm.activeProvider.collectAsStateWithLifecycle().value?.railTitle()
         val rail = @Composable { inColumn: Boolean ->
             VodRail(cats, gridCat?.id, railFocus, onLongPress = { c -> catMenu = c },
-                onPick = { vm.gridCategory.value = it; railOpen = false },
+                onPick = { if (it == null && !allOneList) vm.openLibrary() else vm.gridCategory.value = it; railOpen = false },
                 // Celestial Q: Left/Back fold the list back into the menu, as in its guide.
                 onClose = { if (inColumn) toMenu = true; railOpen = false; refocus++ },
                 others = others, expanded = expanded,
