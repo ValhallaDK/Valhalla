@@ -1,6 +1,7 @@
 package org.imdtv.iptvtv.data.epg
 
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.async
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -29,6 +30,31 @@ class EpgImporterTest {
     private val now = Instant.parse("2026-11-08T18:15:00Z").toEpochMilli()
 
     @Before fun setUp() { server.start(); db = inMemoryDb() }
+    @Test fun slowPanelDoesNotBlockAnotherGuideOnTheGuideThread() = kotlinx.coroutines.runBlocking {
+        val panel = source("/xmltv.php")
+        val dk = source("/dk.xml.gz")
+        val release = java.util.concurrent.CountDownLatch(1)
+        val started = java.util.concurrent.CountDownLatch(1)
+        server.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
+            override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest): MockResponse {
+                if (request.path == "/xmltv.php") {
+                    started.countDown()
+                    release.await(15, java.util.concurrent.TimeUnit.SECONDS)
+                }
+                return MockResponse().setBody(Buffer().write(fixture()))
+            }
+        }
+        val loader = importer()
+        val slow = async(kotlinx.coroutines.Dispatchers.IO) { loader.import(panel, 7, 1) }
+        try {
+            org.junit.Assert.assertTrue(started.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            val count = kotlinx.coroutines.withTimeout(8000) { loader.import(dk, 7, 1) }
+            assertEquals(2, count)
+            org.junit.Assert.assertFalse(slow.isCompleted)
+        } finally { release.countDown() }
+        assertEquals(2, slow.await())
+    }
+
     @After fun tearDown() { db.close(); server.shutdown() }
 
     private suspend fun source(path: String): EpgSourceEntity {

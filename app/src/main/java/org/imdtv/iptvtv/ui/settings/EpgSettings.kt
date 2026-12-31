@@ -256,16 +256,32 @@ Text(stringResource(R.string.set_a_time_offsets), fontSize = 15.sp, fontWeight =
 
 /** #162: "Downloading UK1 (2 of 6) · 0:42": the stage, then a stopwatch from the run's start that ticks each second. */
 @Composable
-fun guideProgressText(p: org.imdtv.iptvtv.work.GuideProgress, /** The guide's status line: no guide name, which cut the time off. */ short: Boolean = false): String {
+fun guideProgressText(p: org.imdtv.iptvtv.work.GuideProgress, /** Compact label for the live guide. */ short: Boolean = false): String {
     val now by androidx.compose.runtime.produceState(System.currentTimeMillis(), p.started) {
         while (true) { value = System.currentTimeMillis(); kotlinx.coroutines.delay(1_000) }
     }
-    val stage = if (short && p.stage != org.imdtv.iptvtv.work.GuideStage.MATCHING) stringResource(R.string.live_updating_guide).trim() + " (${p.i}/${p.n})" else when (p.stage) {
+    val stage = if (short && p.stage != org.imdtv.iptvtv.work.GuideStage.MATCHING) {
+        val label = when {
+            p.source == "Xtream" -> "Xtream"
+            p.source.startsWith("Open-source ") -> p.source.removePrefix("Open-source ").take(5)
+            else -> "EPG"
+        }
+        val da = androidx.compose.ui.platform.LocalConfiguration.current.locales[0].language == "da"
+        val action = when {
+            p.stage == org.imdtv.iptvtv.work.GuideStage.SAVING -> if (da) "Behandler" else "Processing"
+            p.downloadedBytes > 0L -> if (da) "Henter" else "Downloading"
+            else -> if (da) "Venter på" else "Waiting for"
+        }
+        "$action $label (${p.i}/${p.n})"
+    } else when (p.stage) {
         org.imdtv.iptvtv.work.GuideStage.DOWNLOADING -> stringResource(R.string.set_a_guide_downloading, p.source, p.i, p.n)
         org.imdtv.iptvtv.work.GuideStage.SAVING -> stringResource(R.string.set_a_guide_saving, p.source, p.i, p.n)
         org.imdtv.iptvtv.work.GuideStage.MATCHING -> stringResource(R.string.set_a_guide_matching)
     }
-    val transferred = if (p.stage == org.imdtv.iptvtv.work.GuideStage.DOWNLOADING && p.downloadedBytes > 0L) " · ${p.downloadedBytes / (1024 * 1024)} MB" else ""
+    val transferred = if (p.stage == org.imdtv.iptvtv.work.GuideStage.DOWNLOADING && p.downloadedBytes > 0L) {
+        if (p.downloadedBytes < 1048576) " · ${(p.downloadedBytes / 1024).coerceAtLeast(1)} KB"
+        else " · ${p.downloadedBytes / 1048576} MB"
+    } else ""
     return "$stage$transferred · ${stopwatch(now - p.started)}"
 }
 

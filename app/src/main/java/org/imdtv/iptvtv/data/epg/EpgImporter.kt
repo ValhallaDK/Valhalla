@@ -5,6 +5,7 @@ import org.imdtv.iptvtv.data.db.login
 
 import android.util.Log
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -64,6 +65,9 @@ class EpgImporter(
         http.newBuilder().readTimeout(180, TimeUnit.SECONDS).callTimeout(15, TimeUnit.MINUTES).build()
     }
 
+    // Downloads may overlap, but only one directory, parser and programme batch may occupy RAM.
+    private val saveGate = kotlinx.coroutines.sync.Mutex()
+
     /** Returns the number of programmes stored. */
     suspend fun import(source: EpgSourceEntity, daysToKeep: Int, pastDays: Int, batchSize: Int = 2000, /** Keep catch-up channels' programmes as far back as their archive goes (#75). */ catchUp: Boolean = false,
                /** Reuse one visible-channel snapshot during a provider's multi-source refresh. */ wantedForRun: ((List<Pair<String, String>>) -> Set<String>)? = null,
@@ -86,46 +90,51 @@ class EpgImporter(
                 val client = if (xtream) xtreamHttp else http
                 // Avoid three long attempts at a panel that is already struggling to build its guide.
                 val waits = if (xtream) listOf(2_000L) else listOf(2_000L, 5_000L)
-                retryNetwork(logUrl(source.url), waits) {
-                    context.ensureActive()
-                    onDownloading(0L)
-                    client.newCall(request).withCancellableResponse { resp ->
-                        if (resp.code in listOf(408, 500, 502, 503, 504)) throw EpgTransientHttpError(resp.code)
-                        if (!resp.isSuccessful) throw IOException("EPG request failed: HTTP ${resp.code} ${resp.message}")
-                        // For Send logs (#76): an old guide, from the provider or a cache on the way?
-                        Log.i(TAG, "Guide answer ${logUrl(source.url)}: agent ${if (agent == null) "default" else "playlist's"}, " +
-                            listOf("Date", "Last-Modified", "Age", "Cache-Control", "CF-Cache-Status", "Server").mapNotNull { h -> resp.header(h)?.let { "$h: $it" } }.joinToString("; "))
-                        val input = resp.body?.source() ?: throw IOException("EPG returned no response body")
-                        file.sink().buffer().use { output ->
-                            val buffer = Buffer()
-                            var bytes = 0L
-                            var lastReport = System.nanoTime()
-                            while (true) {
-                                context.ensureActive()
-                                val count = input.read(buffer, 64 * 1024L)
-                                if (count < 0) break
-                                output.write(buffer, count)
-                                bytes += count
-                                val clock = System.nanoTime()
-                                if (clock - lastReport >= 2_000_000_000L) {
-                                    onDownloading(bytes)
-                                    lastReport = clock
+                // A panel waiting for headers must never occupy the single guide-processing thread.
+                withContext(Dispatchers.IO) {
+                    retryNetwork(logUrl(source.url), waits) {
+                        context.ensureActive()
+                        onDownloading(0L)
+                        client.newCall(request).withCancellableResponse { resp ->
+                            if (resp.code in listOf(408, 500, 502, 503, 504)) throw EpgTransientHttpError(resp.code)
+                            if (!resp.isSuccessful) throw IOException("EPG request failed: HTTP ${resp.code} ${resp.message}")
+                            // For Send logs (#76): an old guide, from the provider or a cache on the way?
+                            Log.i(TAG, "Guide answer ${logUrl(source.url)}: agent ${if (agent == null) "default" else "playlist's"}, " +
+                                listOf("Date", "Last-Modified", "Age", "Cache-Control", "CF-Cache-Status", "Server").mapNotNull { h -> resp.header(h)?.let { "$h: $it" } }.joinToString("; "))
+                            val input = resp.body?.source() ?: throw IOException("EPG returned no response body")
+                            file.sink().buffer().use { output ->
+                                val buffer = Buffer()
+                                var bytes = 0L
+                                var lastReport = System.nanoTime()
+                                while (true) {
+                                    context.ensureActive()
+                                    val count = input.read(buffer, 64 * 1024L)
+                                    if (count < 0) break
+                                    output.write(buffer, count)
+                                    bytes += count
+                                    val clock = System.nanoTime()
+                                    if (clock - lastReport >= 2_000_000_000L) {
+                                        onDownloading(bytes)
+                                        lastReport = clock
+                                    }
                                 }
+                                onDownloading(bytes)
                             }
-                            onDownloading(bytes)
                         }
                     }
                 }
                 Log.i(TAG, "Downloaded ${logUrl(source.url)}: ${file.length() / 1024} KB in ${now() - t} ms")
-                onSaving()
-                // The generation from the database: a caller's copy of the source may be older than the last import.
-                val shown = db.epgDao().source(source.id)?.gen ?: return@withContext 0
-                val archive = if (!catchUp) emptyMap() else db.epgDao().archiveDays(source.id).associate { it.id to t - minOf(it.days, MAX_ARCHIVE_DAYS) * DAY }
-                val choose = wantedForRun ?: wanted?.invoke(source.providerId)
-                // Xtream feeds may interleave channels and programmes, or use IDs without channel elements.
-                // Read the complete directory first, so a massive feed never falls back to storing all channels.
-                val directory = if (choose != null) channelDirectory(source.id, file) { context.ensureActive() } else null
-                importFile(source, shown, file, from, to, t, batchSize, archive, choose, directory) { context.ensureActive() }
+                saveGate.withLock {
+                    onSaving()
+                    // The generation from the database: a caller's copy of the source may be older than the last import.
+                    val shown = db.epgDao().source(source.id)?.gen ?: return@withLock 0
+                    val archive = if (!catchUp) emptyMap() else db.epgDao().archiveDays(source.id).associate { it.id to t - minOf(it.days, MAX_ARCHIVE_DAYS) * DAY }
+                    val choose = wantedForRun ?: wanted?.invoke(source.providerId)
+                    // Xtream feeds may interleave channels and programmes, or use IDs without channel elements.
+                    // Read the complete directory first, so a massive feed never falls back to storing all channels.
+                    val directory = if (choose != null) channelDirectory(source.id, file) { context.ensureActive() } else null
+                    importFile(source, shown, file, from, to, t, batchSize, archive, choose, directory) { context.ensureActive() }
+                }
             } finally {
                 file.delete()
             }

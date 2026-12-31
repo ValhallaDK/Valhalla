@@ -29,6 +29,9 @@ import java.time.ZoneId
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.launch
+import org.imdtv.iptvtv.data.epg.epgShareFileCountry
+import org.imdtv.iptvtv.data.db.ORIGIN_EPGSHARE
 
 /** Imports every EPG source of every provider, then rematches channels to guide entries. */
 class EpgRefreshWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
@@ -139,7 +142,7 @@ class EpgRefreshWorker(context: Context, params: WorkerParameters) : CoroutineWo
             val sources = (selectSources(eligible, mode, c.providerRepository.playlistGuideUrls(p.id), settings.guidesOff) + all.filter { it.id in picked }).distinctBy { it.id }
             val due = if (overdueOnly && !changed) sources.filter { overdue(it.lastFetched, started, settings.epgUpdateIntervalHours) } else sources
             val failedBefore = failed
-            // Download the provider's Xtream XMLTV before supplemental/community guides, without changing matching priority.
+            // Transfer order is independent of the user's matching priority.
             val automatic = inputData.getBoolean(AUTOMATIC, false)
             val todo = prioritizeDownloads(due.filterNot { s ->
                 importedThisRun(s.lastFetched, if (scopeFirstStart == null) null else scopeStart) ||
@@ -149,33 +152,52 @@ class EpgRefreshWorker(context: Context, params: WorkerParameters) : CoroutineWo
             val wantedForRun = if (todo.isEmpty()) null else kotlinx.coroutines.withContext(org.imdtv.iptvtv.data.epg.GuideWork) {
                 c.epgMatcher.wanted(p.id, visible, manualLinks)
             }
-            for ((i, s) in todo.withIndex()) {
-                val name = s.name ?: android.net.Uri.parse(s.url).host ?: ""
-                stage(GuideStage.DOWNLOADING, name, i + 1, todo.size, started)
-                // One bad source must not block the others; keep its previous guide (importer is atomic).
-                runCatching { c.epgImporter.import(s, settings.epgDaysToKeep, settings.epgPastDays, catchUp = settings.catchUpOn, wantedForRun = wantedForRun,
-                    onDownloading = { bytes -> stage(GuideStage.DOWNLOADING, name, i + 1, todo.size, started, bytes) },
-                    onSaving = { stage(GuideStage.SAVING, name, i + 1, todo.size, started) }) }
-                    .onSuccess { count ->
-                        // A valid but empty guide is useful diagnostic information, not a successful programme load.
+            val progressLock = kotlinx.coroutines.sync.Mutex()
+            val activeTransfers = linkedMapOf<Long, GuideProgress>()
+            var completed = 0
+            val publication = kotlinx.coroutines.sync.Mutex()
+            val published = mutableSetOf<Boolean>()
+            suspend fun report(s: EpgSourceEntity, phase: GuideStage?, bytes: Long = 0) = progressLock.withLock {
+                if (phase == null) {
+                    activeTransfers.remove(s.id)
+                    completed++
+                } else {
+                    val name = if (isXtreamXmltvUrl(s.url)) "Xtream" else s.name ?: android.net.Uri.parse(s.url).host.orEmpty()
+                    activeTransfers[s.id] = GuideProgress(phase, name, 0, todo.size, started, bytes)
+                }
+                val current = activeTransfers.values.firstOrNull { it.stage == GuideStage.SAVING }
+                    ?: activeTransfers.values.maxByOrNull { it.downloadedBytes } ?: return@withLock
+                stage(current.stage, current.source, completed + 1, todo.size, started, current.downloadedBytes)
+            }
+            runGuideLanes(todo) { s ->
+                report(s, GuideStage.DOWNLOADING)
+                val result = runCatching {
+                    c.epgImporter.import(s, settings.epgDaysToKeep, settings.epgPastDays, catchUp = settings.catchUpOn,
+                        wantedForRun = wantedForRun,
+                        onDownloading = { bytes -> report(s, GuideStage.DOWNLOADING, bytes) },
+                        onSaving = { report(s, GuideStage.SAVING) })
+                }
+                publication.withLock {
+                    result.onSuccess { count ->
                         val status = if (count == 0) applicationContext.getString(org.imdtv.iptvtv.R.string.epg_no_programmes)
                         else epgOkStatus(applicationContext, System.currentTimeMillis(), count, ZoneId.systemDefault())
                         c.db.epgDao().setStatus(s.id, status)
-                        // Publish the panel's guide as soon as it is saved; a slow supplemental source must not hide it.
-                        if (count > 0 && p.id == active && isXtreamXmltvUrl(s.url) && todo.drop(i + 1).none { isXtreamXmltvUrl(it.url) } && i < todo.lastIndex) {
+                        // Publish the first useful country guide and provider guide independently.
+                        if (count > 0 && p.id == active && completed + 1 < todo.size && published.add(s.origin == ORIGIN_EPGSHARE)) {
                             stage(GuideStage.MATCHING, "", 0, 0, started)
                             runCatching { c.epgMatcher.rematch(p.id, mode) }.onFailure { error ->
                                 if (error is CancellationException) throw error
                                 Log.w(EpgImporter.TAG, "Early guide match failed; will retry after remaining sources", error)
                             }
                         }
-                    }
-                    .onFailure {
+                    }.onFailure {
                         if (it is CancellationException) throw it
                         failed++
                         Log.w(EpgImporter.TAG, "EPG import failed for ${EpgImporter.logUrl(s.url)}", it)
                         c.db.epgDao().setStatus(s.id, epgErrorStatus(it))
                     }
+                    report(s, null)
+                }
             }
             if (!changed && (overdueOnly || automatic) && failed - failedBefore == todo.size) continue // nothing new to match
             val t = System.currentTimeMillis()
@@ -214,7 +236,21 @@ class EpgRefreshWorker(context: Context, params: WorkerParameters) : CoroutineWo
         }
 
         internal fun prioritizeDownloads(sources: List<EpgSourceEntity>): List<EpgSourceEntity> =
-            sources.sortedBy { !isXtreamXmltvUrl(it.url) }
+            sources.sortedBy {
+                when {
+                    it.origin == ORIGIN_EPGSHARE && epgShareFileCountry(it.url) == "DK" -> 0
+                    isXtreamXmltvUrl(it.url) -> 1
+                    else -> 2
+                }
+            }
+
+        /** At most one request per lane. Never parallelise several calls to a single IPTV panel. */
+        internal suspend fun runGuideLanes(sources: List<EpgSourceEntity>, consume: suspend (EpgSourceEntity) -> Unit) =
+            kotlinx.coroutines.coroutineScope {
+                sources.groupBy { it.origin == ORIGIN_EPGSHARE }.values.forEach { lane ->
+                    launch { for (source in lane) consume(source) }
+                }
+            }
 
         private var lastDays: Pair<Int, Int>? = null // under HeavyDataWork
 

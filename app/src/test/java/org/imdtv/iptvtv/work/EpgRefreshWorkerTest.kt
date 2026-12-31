@@ -9,6 +9,24 @@ import androidx.work.WorkInfo
 import org.junit.Test
 
 class EpgRefreshWorkerTest {
+    @Test fun danishGuideCanFinishBeforeStalledPanelAndCountriesStaySerial() = kotlinx.coroutines.test.runTest {
+        val panel = org.imdtv.iptvtv.data.db.EpgSourceEntity(id = 1, providerId = 1, url = "https://panel/xmltv.php", priority = 0)
+        val uk = panel.copy(id = 2, url = "https://e/epg_ripper_UK1.xml.gz", origin = org.imdtv.iptvtv.data.db.ORIGIN_EPGSHARE)
+        val dk = uk.copy(id = 3, url = "https://e/epg_ripper_DK1.xml.gz")
+        val ordered = EpgRefreshWorker.prioritizeDownloads(listOf(panel, uk, dk))
+        val ready = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val finished = mutableListOf<Long>()
+        kotlinx.coroutines.withTimeout(5000) {
+            EpgRefreshWorker.runGuideLanes(ordered) { s ->
+                if (s == panel) ready.await()
+                if (s == dk) kotlinx.coroutines.delay(100)
+                finished.add(s.id)
+                if (s == uk) ready.complete(Unit)
+            }
+        }
+        assertEquals(listOf(3L, 2L, 1L), finished)
+    }
+
     @Test fun providerXmltvDownloadsFirstWithoutChangingSourcePriority() {
         val open = org.imdtv.iptvtv.data.db.EpgSourceEntity(id = 1, providerId = 1, url = "https://e/guide.xml.gz", priority = 0)
         val panel = org.imdtv.iptvtv.data.db.EpgSourceEntity(id = 2, providerId = 1, url = "http://panel:8080/xmltv.php", priority = 1)
