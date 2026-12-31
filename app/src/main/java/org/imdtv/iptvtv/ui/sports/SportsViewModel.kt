@@ -5,6 +5,14 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.async
@@ -22,6 +30,9 @@ import org.imdtv.iptvtv.data.sports.EspnClient
 import org.imdtv.iptvtv.data.sports.Fetched
 import org.imdtv.iptvtv.data.sports.Game
 import org.imdtv.iptvtv.data.sports.GameState
+import org.imdtv.iptvtv.data.sports.HOME_UPCOMING_DAYS
+import org.imdtv.iptvtv.data.sports.HOME_UPCOMING_LIMIT
+import org.imdtv.iptvtv.data.sports.homeUpcomingGames
 import org.imdtv.iptvtv.data.sports.LEAGUES
 import org.imdtv.iptvtv.data.sports.League
 import org.imdtv.iptvtv.data.sports.Match
@@ -90,6 +101,49 @@ class SportsViewModel(app: Application) : AndroidViewModel(app) {
     /** Today's games from SportsHub's last saved fetch: no network, no channel lookups (Home's event check). */
     suspend fun savedToday(): List<Game> = espn.day(dayLeagues(gameSports()), LocalDate.now(), cacheOnly = true)?.value.orEmpty()
 
+    /** Home's two EPG rows use cached fixtures across their preferred competitions, even if SportsHub is on another sport. */
+    internal suspend fun savedHomeSportGames(now: Long): List<Game> {
+        val leagues = LEAGUES.filter { org.imdtv.iptvtv.data.repo.isPreferredHomeLeague(it) }
+        val local = java.time.Instant.ofEpochMilli(now).atZone(java.time.ZoneId.systemDefault())
+        val today = local.toLocalDate()
+        val days = listOfNotNull(today.minusDays(1).takeIf { local.hour < 4 }, today, today.plusDays(1).takeIf { local.hour >= 23 })
+        return days.flatMap { espn.day(leagues, it, cacheOnly = true)?.value.orEmpty() }
+            .distinctBy { it.league.id to it.id }
+    }
+
+    /** Home: fetch only explicitly followed competitions, one date at a time, independently of SportsHub's screen.
+     * Publish cached data first, then refresh progressively. Stop once the first 12 games are known; never scan more than a week. */
+    suspend fun pollHomeUpcoming(leagueIds: Set<String>, publish: (List<Game>) -> Unit) {
+        val leagues = LEAGUES.filter { it.id in leagueIds }
+        if (leagues.isEmpty()) return
+        val zone = java.time.ZoneId.systemDefault()
+        val byDay = linkedMapOf<LocalDate, List<Game>>()
+        fun candidates() = homeUpcomingGames(byDay.values.flatten(), leagueIds, System.currentTimeMillis())
+        suspend fun scan(today: LocalDate, cacheOnly: Boolean) {
+            val dates = (0 until HOME_UPCOMING_DAYS).map { today.plusDays(it.toLong()) }
+            byDay.keys.retainAll(dates.toSet())
+            for (day in dates) {
+                currentCoroutineContext().ensureActive()
+                // The existing day API returns some US-date fixtures on the following local day; retain results
+                // from each response and deduplicate, but stop only after the last displayed start is on a scanned day.
+                val answer = espn.day(leagues, day, cacheOnly = cacheOnly, quiet = leagues.toSet())
+                currentCoroutineContext().ensureActive()
+                if (answer != null) byDay[day] = answer.value
+                val next = candidates()
+                publish(next)
+                val end = day.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+                if (next.size >= HOME_UPCOMING_LIMIT && next.last().start < end) break
+            }
+        }
+        scan(LocalDate.now(zone), cacheOnly = true)
+        while (true) {
+            scan(LocalDate.now(zone), cacheOnly = false)
+            val now = System.currentTimeMillis()
+            val first = candidates().firstOrNull()?.start ?: (now + 10 * 60_000L)
+            delay((first - now).coerceIn(30_000L, 10 * 60_000L))
+        }
+    }
+
     fun leagues(s: Sport) = LEAGUES.filter { it.sport == s }
 
     /** The leagues whose games a day shows: opt-in ones only when followed. */
@@ -123,9 +177,12 @@ class SportsViewModel(app: Application) : AndroidViewModel(app) {
     fun update(change: (AppSettings) -> AppSettings) { viewModelScope.launch { c.settings.update(change) } }
 
     /** Polls while the caller (the screen's LaunchedEffect) is alive: every 60 s with a live game, else at the next kick-off or 15 min. */
-    suspend fun poll(sports: List<Sport>, offset: Int, strip: List<String>) {
+    suspend fun poll(sports: List<Sport>, offset: Int, strip: List<String>): Unit = coroutineScope {
+        var autoJob: Job? = null
+        fun scheduleAuto() { autoJob?.cancel(); autoJob = launch { autoPane(strip) } }
+        try {
         // Same sport and day as last time (back from a match page or full screen): keep what's shown, refresh in place.
-        if (shownKey != sports to offset) { games.value = null; failed.value = false; paneManual = false; pane.value = null }
+        if (shownKey != sports to offset) { cancelPane(); games.value = null; failed.value = false; paneManual = false; pane.value = null }
         // SportsHub opened again: a favourite team's game comes first, not the last game browsed.
         else if (!returning && heroes(games.value?.value.orEmpty()).isNotEmpty()) paneManual = false
         shownKey = sports to offset
@@ -133,7 +190,7 @@ class SportsViewModel(app: Application) : AndroidViewModel(app) {
         // (teams and kick-off don't change) while ESPN answers.
         if (games.value == null) espn.day(dayLeagues(sports), LocalDate.now().plusDays(offset.toLong()), cacheOnly = true)?.let {
             games.value = it
-            viewModelScope.launch { autoPane(strip) }
+            scheduleAuto()
         }
         while (true) {
             val leagues = dayLeagues(sports)
@@ -146,7 +203,7 @@ class SportsViewModel(app: Application) : AndroidViewModel(app) {
             android.util.Log.i("SportsHub", "day +$offset: ${leagues.size} leagues, ${got?.value?.size} games in ${System.currentTimeMillis() - asked} ms")
             if (got != null) games.value = got
             failed.value = got == null && games.value == null
-            autoPane(strip)
+            scheduleAuto()
             val list = games.value?.value.orEmpty()
             val now = System.currentTimeMillis()
             val nextKickOff = list.filter { it.state == GameState.PRE && it.start > now }.minOfOrNull { it.start }
@@ -160,6 +217,7 @@ class SportsViewModel(app: Application) : AndroidViewModel(app) {
             val limited = espn.limitedUntil - System.currentTimeMillis()
             delay(if (limited > 0 && leagues.any { it.sdb }) minOf(wait, limited + 500) else wait)
         }
+        } finally { cancelPane() }
     }
 
     /** Favourite teams' games: each gets the big card at the top of the favourites box. */
@@ -170,12 +228,18 @@ class SportsViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Favourite team's game first; the first favourite whose programme is on now plays, else the first favourite's score card. */
     private suspend fun autoPane(strip: List<String>) {
+        val request = paneRequest
         val s = settings.value
         val favs = favouritesFirst(games.value?.value.orEmpty(), s.sportsTeams, s.sportsLeagues, s.sportsTeamResults).first
         val shown = pane.value
         if (paneManual && shown != null) {
             // Keep the picked game, with its fresh score.
-            pane.value = shown.copy(game = games.value?.value?.find { it.id == shown.game.id } ?: shown.game)
+            val current = shown.copy(game = games.value?.value?.find { it.id == shown.game.id } ?: shown.game)
+            pane.value = current
+            if (!current.looked && paneJob?.isActive != true) {
+                val tv = onTv(current.game, strip)
+                if (request == paneRequest && pane.value?.game?.id == current.game.id) pane.value = current.copy(tv = tv, looked = true)
+            }
             return
         }
         val now = System.currentTimeMillis()
@@ -185,21 +249,38 @@ class SportsViewModel(app: Application) : AndroidViewModel(app) {
         val live = favs.filter { it.state == GameState.IN || it.state == GameState.PRE && it.start - now < 15 * 60_000 }
         for (g in live) {
             val tv = onTv(g, strip)
+            if (request != paneRequest || paneManual) return
             if (tv != null && tv.liveAt(now)) { pane.value = Pane(g, tv, true); return }
         }
-        pane.value = favs.firstOrNull()?.let { Pane(it, null, false) }
+        if (request == paneRequest && !paneManual) pane.value = favs.firstOrNull()?.let { Pane(it, null, false) }
     }
 
     /** Preview button: that game in the pane (playing if a channel shows it now). */
-    fun preview(g: Game, strip: List<String>) {
-        paneManual = true
+    fun preview(g: Game, strip: List<String>) = requestPane(g, strip, manual = true)
+
+    private var paneRequest = 0L
+    private var paneJob: Job? = null
+    private fun cancelPane() { paneRequest++; paneJob?.cancel(); paneJob = null }
+
+    private fun requestPane(g: Game, strip: List<String>, manual: Boolean) {
+        cancelPane()
+        val request = paneRequest
+        paneManual = manual
         pane.value = Pane(g, null, false)
-        viewModelScope.launch { pane.value = Pane(g, onTv(g, strip), true) }
+        paneJob = viewModelScope.launch {
+            val tv = onTv(g, strip)
+            if (request == paneRequest && pane.value?.game?.id == g.id)
+                pane.value = Pane(pane.value?.game ?: g, tv, true)
+        }
     }
 
-    /** Per game: (time, category writes, channels): a category hidden or shown drops out at once; a single hidden channel within 5 min. */
-    private val tvCache = HashMap<String, Triple<Long, Long, List<OnTv>>>()
-    private val categoryNames = HashMap<Long, String?>()
+    private data class LookupKey(val provider: Long, val league: String, val game: String, val start: Long,
+        val strip: List<String>, val language: Boolean, val revision: Long)
+    private data class CachedTv(val at: Long, val channels: List<OnTv>)
+    private val lookupLock = Mutex()
+    private val tvCache = object : LinkedHashMap<LookupKey, CachedTv>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<LookupKey, CachedTv>?): Boolean = size > 64
+    }
 
     /**
      * EPG lookup: a programme on at kick-off (or now) naming both teams in its title or description, on a channel in a shown
@@ -218,19 +299,28 @@ class SportsViewModel(app: Application) : AndroidViewModel(app) {
     /** Nothing left to watch: an hour after the game ended (finished, and an hour past its usual end). */
     private fun over(g: Game) = g.state == GameState.POST && System.currentTimeMillis() > org.imdtv.iptvtv.data.sports.usualEnd(g) + 3_600_000L
 
-    private val inFlight = HashMap<String, kotlinx.coroutines.Deferred<List<OnTv>>>()
-
-    /** Every channel showing [g], best first (the match page's Where to watch row). Callers asking for the same game at once
-     *  (auto-play and the focused card) share one lookup, run in the ViewModel so one caller leaving doesn't cancel it. */
-    suspend fun whereToWatch(g: Game, strip: List<String>): List<OnTv> = if (over(g)) emptyList() else
-        // LAZY: Main.immediate would run a cached lookup to the end (and its remove) before getOrPut stores it.
-        inFlight.getOrPut(g.id) { viewModelScope.async(start = kotlinx.coroutines.CoroutineStart.LAZY) { try { lookup(g, strip) } finally { inFlight.remove(g.id) } } }.await()
-
-    private suspend fun lookup(g: Game, strip: List<String>): List<OnTv> {
+    /** Scoped to the requesting screen: navigation cancels obsolete queries rather than piling them up. */
+    suspend fun whereToWatch(g: Game, strip: List<String>): List<OnTv> = lookupLock.withLock {
+        if (over(g)) return@withLock emptyList()
+        val pid = c.providerRepository.activeProviderId.first() ?: return@withLock emptyList()
+        val keep = settings.value.matchTvLanguage
+        val key = LookupKey(pid, g.league.id, g.id, g.start, strip.toList(), keep, c.search.guideVersion.value)
         val now = System.currentTimeMillis()
-        val version = c.search.writesTo("category") // a hidden/shown category; not every channel write (guide/logo updates re-ran each hover)
-        tvCache[g.id]?.takeIf { now - it.first < 5 * 60_000 && it.second == version }?.let { return it.third }
-        val pid = c.providerRepository.activeProviderId.first() ?: return emptyList()
+        tvCache[key]?.takeIf { now - it.at < (if (it.channels.isEmpty()) 30_000L else 300_000L) }?.let { return@withLock it.channels }
+        val found = try { withContext(Dispatchers.Default) { lookup(g, strip, pid, keep) } }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) { android.util.Log.w("SportsHub", "Channel lookup unavailable", e); return@withLock emptyList() }
+        if (c.providerRepository.activeProviderId.first() != pid) return@withLock emptyList()
+        if (key.revision == c.search.guideVersion.value) tvCache[key] = CachedTv(now, found)
+        found
+    }
+
+    private suspend fun lookup(g: Game, strip: List<String>, pid: Long, keep: Boolean): List<OnTv> {
+        val now = System.currentTimeMillis()
+        val categoryNames = HashMap<Long, String?>()
+        val snapshot = try { c.search.prepareGuideSearch(pid, strip) }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) { null }
         val at = maxOf(now, g.start)
         // Per channel: the best programme and its match strength (0 = the game as the only fixture named).
         val hits = LinkedHashMap<Long, Pair<org.imdtv.iptvtv.data.search.GuideHit, Int>>()
@@ -244,9 +334,10 @@ class SportsViewModel(app: Application) : AndroidViewModel(app) {
         val sdb = g.league.sdbWords?.takeIf { race != null }
         val names = when { sdb != null -> sdb.toSet(); nascar -> listOf("nascar"); tennis -> teamNames(g.home) + "tennis"; golf -> listOf("golf") + race!!.place; race != null -> listOf("formula 1", "f1", "grand prix"); else -> teamNames(g.home) + teamNames(g.away) } // the away side too: a guide may name only it (Bradford, 15 Dec)
         fun strength(text: String) = when { sdb != null -> org.imdtv.iptvtv.data.sports.sdbMatch(text, g); nascar -> org.imdtv.iptvtv.data.sports.nascarMatch(text, race!!); tennis -> org.imdtv.iptvtv.data.sports.tennisMatch(text, g); golf -> org.imdtv.iptvtv.data.sports.golfMatch(text, race!!); race != null -> org.imdtv.iptvtv.data.sports.raceMatch(text, race); else -> gameMatch(text, g.home, g.away) }
-        for (q in names) {
+        for (q in names.distinct()) {
+            currentCoroutineContext().ensureActive()
             // From kick-off (not now), so earlier mentions of a common word ("Villa") can't use up the cap before the game.
-            searchOrEmpty { c.search.guide(pid, strip, q, at, cap = 300, inDesc = true, startsBy = at + 10 * 60_000) }
+            searchOrEmpty { if (snapshot == null) emptyList() else c.search.searchGuide(snapshot, q, at, cap = 300, inDesc = true, startsBy = at + 10 * 60_000) }
                 .filter { it.p.start <= at + 10 * 60_000 && it.p.stop > at }
                 // For Send logs: what the guide has for this team at kick-off, so a miss can be explained from the user's own guide.
                 .also { on -> android.util.Log.i("SportsHub", "${g.home.name} v ${g.away.name} \"$q\": ${on.size} on at kick-off; " + on.take(8).joinToString(" / ") { "${it.ch.name}: ${it.p.title} — ${it.p.desc.orEmpty().take(80)}" }) }
@@ -266,7 +357,8 @@ class SportsViewModel(app: Application) : AndroidViewModel(app) {
                 .forEach { hits[it.id] = org.imdtv.iptvtv.data.search.GuideHit(it, h.p) to m }
         }
         // Event channels with no guide, named for the game ("EPL 03: Wolves v Leeds"): on from kick-off for 3 hours.
-        for (q in names) {
+        for (q in names.distinct()) {
+            currentCoroutineContext().ensureActive()
             searchOrEmpty { c.search.universal(pid, strip, q, cap = 100, vod = { emptyList() }).channels.items }
                 // Not one the provider has renamed as over ("ENDED | Australia - New Zealand", "End | …"): user, 18 Dec.
                 .filter { !hits.containsKey(it.id) && !ENDED_EVENT.containsMatchIn(it.name) }
@@ -282,31 +374,26 @@ class SportsViewModel(app: Application) : AndroidViewModel(app) {
         }
         // TV before radio; the game as the only fixture named; then on now (not a show starting in 10 min); then the TV's country, language; then start.
         // "Match TV language": a channel named for another language ("CY| Cytavision Sports") stays out, even in a shown category.
-        val keep = settings.value.matchTvLanguage
         val found = hits.values.filter { (h, _) -> !keep || org.imdtv.iptvtv.data.catalogue.matchesLanguage(org.imdtv.iptvtv.data.catalogue.detectCountry(h.ch.name), lang) }
             .map { (h, m) -> Triple(h, m, place(h.ch)) }
             .sortedWith(compareBy({ isRadio(it.first.ch.name) }, { it.second }, { it.first.p.start > now }, { it.third }, { it.first.p.start }))
             .also { r -> android.util.Log.i("SportsHub", "${g.home.name} v ${g.away.name}: " + r.joinToString { "${it.first.ch.name} (match ${it.second}, place ${it.third})" }.ifEmpty { "no channel" }) }
             .map { OnTv(it.first.ch, it.first.p) }
-        tvCache[g.id] = Triple(now, version, found)
         return found
     }
 
     /** The favourite team's card focused: its game in the preview (playing if on now, else its score card). */
     fun focusHero(g: Game, strip: List<String>) {
         paneManual = false
-        if (pane.value?.game?.id == g.id) return
-        pane.value = Pane(g, null, false)
-        viewModelScope.launch { onTv(g, strip).let { if (pane.value?.game?.id == g.id) pane.value = Pane(g, it, true) } }
+        if (pane.value?.game?.id == g.id && (pane.value?.looked == true || paneJob?.isActive == true)) return
+        requestPane(g, strip, manual = false)
     }
 
-    /** A card held in focus: its score card in the preview at once, then its channel if one shows it now. */
+    /** A card held in focus: its score card immediately, then its channel if available. */
     fun focusPreview(g: Game, strip: List<String>) {
         paneManual = true
-        if (pane.value?.game?.id == g.id) return
-        pane.value = Pane(g, null, false)
-        // Not the caller's: moving from the card up to the box must not stop the lookup.
-        viewModelScope.launch { onTv(g, strip).let { if (pane.value?.game?.id == g.id) pane.value = Pane(g, it, true) } }
+        if (pane.value?.game?.id == g.id && (pane.value?.looked == true || paneJob?.isActive == true)) return
+        requestPane(g, strip, manual = true)
     }
 
     /** Top card's game: whether ESPN has its lineups yet. */

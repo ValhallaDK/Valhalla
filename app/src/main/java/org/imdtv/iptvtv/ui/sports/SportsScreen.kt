@@ -1,8 +1,15 @@
 package org.imdtv.iptvtv.ui.sports
 
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.zIndex
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.activity.compose.BackHandler
@@ -29,10 +36,14 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -222,10 +233,10 @@ internal fun GameCard(g: Game, favTeams: Set<String>, modifier: Modifier = Modif
 
 @Composable
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
-fun SportsScreen(vm: SportsViewModel, live: LiveViewModel, nav: @Composable () -> Unit, onFull: (ChannelEntity) -> Unit, onMatch: (Game) -> Unit,
+fun SportsScreen(vm: SportsViewModel, live: LiveViewModel, nav: @Composable () -> Unit, onFull: (ChannelEntity) -> Unit, onMatch: (Game) -> Unit, onMultiWatch: () -> Unit,
                  /** Celestial Q: the picture plays in its left column, so the pane keeps the score card. */ colPreview: Boolean = false) {
-    val s by vm.settings.collectAsState()
-    val page by vm.page.collectAsState()
+    val s by vm.settings.collectAsStateWithLifecycle()
+    val page by vm.page.collectAsStateWithLifecycle()
     val sport = vm.sport(s)
     var screen by remember { mutableStateOf(Size.Zero) }
     var pillsAfterBack by remember { mutableStateOf(false) }
@@ -239,7 +250,7 @@ fun SportsScreen(vm: SportsViewModel, live: LiveViewModel, nav: @Composable () -
         @Composable fun PagePill(res: Int, p: SportsPage) =
             Pill(stringResource(res), if (page == p) Modifier.focusRequester(pageFocus) else Modifier, selected = page == p) { vm.page.value = p }
         // Above the pages: the sport drop-down opens over them.
-        Row(Modifier.zIndex(1f).padding(start = 24.dp, top = 62.dp).focusProperties { enter = { pageFocus } }.focusGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.zIndex(1f).padding(start = 24.dp, top = 62.dp, end = 24.dp).horizontalScroll(rememberScrollState()).focusProperties { enter = { pageFocus } }.focusGroup(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             // The sport first: every page below is for it (the open page stays, now for the sport picked).
             val sports = Sport.entries.filter { it.key in s.sports }
             // All sports is for Games; the other pages are always one sport's.
@@ -254,6 +265,7 @@ fun SportsScreen(vm: SportsViewModel, live: LiveViewModel, nav: @Composable () -
             PagePill(R.string.sports_followed_leagues, SportsPage.LEAGUES)
             PagePill(R.string.sports_standings, SportsPage.STANDINGS)
             PagePill(R.string.sports_settings, SportsPage.SETTINGS)
+            Pill(stringResource(R.string.home_row_multiview), selected = false) { vm.returning = true; onMultiWatch() }
         }
         // Opened from the nav (whose tab left composition with the old screen, taking focus with it): start on the page pills.
         LaunchedEffect(Unit) { if (!vm.returning) { androidx.compose.runtime.withFrameNanos { }; runCatching { pageFocus.requestFocus() } } }
@@ -294,18 +306,21 @@ fun SportsSettingsRows(s: AppSettings, update: ((AppSettings) -> AppSettings) ->
 
 @Composable
 private fun androidx.compose.foundation.layout.BoxScope.GamesPage(vm: SportsViewModel, live: LiveViewModel, s: AppSettings, sports: List<Sport>, screen: Size, onFull: (ChannelEntity) -> Unit, onMatch: (Game) -> Unit, colPreview: Boolean) {
-    val offset by vm.dayOffset.collectAsState()
-    val fetched = vm.games.collectAsState().value.let { f -> if (s.spoilerFree && f != null) f.copy(value = f.value.map { it.spoilerFree() }) else f }
-    val failed by vm.failed.collectAsState()
-    val pane = vm.pane.collectAsState().value.let { p -> if (s.spoilerFree && p != null) p.copy(game = p.game.spoilerFree()) else p }
-    val lineups by vm.lineupsOut.collectAsState()
-    val strip by live.strip.collectAsState()
+    val offset by vm.dayOffset.collectAsStateWithLifecycle()
+    val fetched = vm.games.collectAsStateWithLifecycle().value.let { f -> if (s.spoilerFree && f != null) f.copy(value = f.value.map { it.spoilerFree() }) else f }
+    val failed by vm.failed.collectAsStateWithLifecycle()
+    val pane = vm.pane.collectAsStateWithLifecycle().value.let { p -> if (s.spoilerFree && p != null) p.copy(game = p.game.spoilerFree()) else p }
+    val lineups by vm.lineupsOut.collectAsStateWithLifecycle()
+    val strip by live.strip.collectAsStateWithLifecycle()
     val colors = LocalTheme.current.colors
-    LaunchedEffect(sports, offset) { vm.poll(sports, offset, strip) } // stops when the page closes: no calls off screen
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(sports, offset, strip, lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { vm.poll(sports, offset, strip) }
+    }
     // The channel search index (47k names) builds while ESPN answers, not after it on the first lookup.
     LaunchedEffect(strip) { vm.warm(strip) }
     LaunchedEffect(sports) { if (Sport.F1 in sports) vm.loadDriverTeams() }
-    val driverTeams by vm.driverTeams.collectAsState()
+    val driverTeams by vm.driverTeams.collectAsStateWithLifecycle()
     // Day strip
     Row(Modifier.padding(start = 24.dp, top = 98.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         for (d in 0..4) {
@@ -380,7 +395,7 @@ private fun androidx.compose.foundation.layout.BoxScope.GamesPage(vm: SportsView
                 failed -> Text(stringResource(R.string.sports_unavailable), fontSize = 13.sp, color = colors.muted, modifier = Modifier.align(Alignment.Center))
                 // Nothing followed on this day: the game being browsed below (the preview's), else one on now, as the big card.
                 heroes.isEmpty() -> (pane?.game ?: all.firstOrNull { it.state == GameState.IN } ?: all.firstOrNull())?.let { g ->
-                    LaunchedEffect(g.id, g.state, g.start) { vm.watchLineups(g) }
+                    LaunchedEffect(g.id, g.state, g.start, lifecycleOwner) { lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { vm.watchLineups(g) } }
                     Hero(g, favTeams, lineups[g.id] == true, pane?.takeIf { it.game.id == g.id }?.tv, Modifier.height(previewH).fillMaxWidth(),
                         emptyList(), Modifier, onFocused = { heroFocused = it }) { onMatch(g) }
                 } ?: Text(stringResource(R.string.sports_no_favourites), fontSize = 12.sp, color = colors.muted, modifier = Modifier.align(Alignment.Center).padding(horizontal = 20.dp))
@@ -390,7 +405,7 @@ private fun androidx.compose.foundation.layout.BoxScope.GamesPage(vm: SportsView
                 else -> Column(Modifier.fillMaxSize().verticalScroll(favScroll), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     box.forEach { g ->
                         androidx.compose.runtime.key("h" + g.id) {
-                            LaunchedEffect(g.id, g.state, g.start) { vm.watchLineups(g) }
+                            LaunchedEffect(g.id, g.state, g.start, lifecycleOwner) { lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { vm.watchLineups(g) } }
                             Hero(g, favTeams, lineups[g.id] == true, pane?.takeIf { it.game.id == g.id }?.tv, Modifier.height(previewH).fillMaxWidth(),
                                 if (g.race != null) followedDrivers(g, s.sportsTeams, driverTeams) else emptyList(),
                                 if (heroKey(g) == vm.lastFocusedGame) Modifier.focusRequester(back) else Modifier,
@@ -632,7 +647,7 @@ private fun TeamsPage(vm: SportsViewModel, s: AppSettings, sport: Sport) {
     val mine = s.sportsTeams.filter { it.startsWith(sport.key + ":") }
     // F1: each team's drivers under its name.
     LaunchedEffect(sport) { if (sport == Sport.F1) vm.loadDriverTeams() }
-    val driverTeams by vm.driverTeams.collectAsState()
+    val driverTeams by vm.driverTeams.collectAsStateWithLifecycle()
     Row(Modifier.padding(start = 24.dp, top = 104.dp, end = 24.dp, bottom = 12.dp)) {
         LazyColumn(Modifier.width(210.dp).fillMaxSize().panel().padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             items(leagues, key = { it.id }) { l -> Pill(l.name, Modifier.fillMaxWidth(), selected = l == league) { league = l } }
@@ -710,35 +725,57 @@ private fun LeaguesPage(vm: SportsViewModel, s: AppSettings, sport: Sport) {
     }
 }
 
-/**
- * A button that drops [options] down under itself, over what's below, on the same screen; OK picks one, Back closes it.
- * Focus stays in the list while it's open. Put it above later siblings (zIndex) so the list draws over them.
- */
+/** Position the independent popup below its anchor, or above it when there is more room there. */
+internal fun sportsMenuPosition(anchor: IntRect, window: IntSize, direction: LayoutDirection, menu: IntSize, gap: Int): IntOffset {
+    val x = if (direction == LayoutDirection.Ltr) anchor.left else anchor.right - menu.width
+    val below = anchor.bottom + gap
+    val above = anchor.top - gap - menu.height
+    val y = if (below + menu.height <= window.height || above < 0) below else above
+    return IntOffset(x.coerceIn(0, (window.width - menu.width).coerceAtLeast(0)),
+        y.coerceIn(0, (window.height - menu.height).coerceAtLeast(0)))
+}
+
+/** A separate window avoids clipping inside the scrollable tabs; OK selects and Back restores the anchor. */
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun DropDown(label: String, options: List<String>, selected: Int, modifier: Modifier = Modifier, onPick: (Int) -> Unit) {
     var open by remember { mutableStateOf(false) }
+    var restoreFocus by remember { mutableStateOf(false) }
     val button = remember { FocusRequester() }
-    // The list keeps focus in while open; on close it lets go first, so focus can move back to the button (the trap refused
-    // it, and the closing list took focus away with it, to the top menu).
-    val leaving = remember { BooleanArray(1) }
+    val gap = with(androidx.compose.ui.platform.LocalDensity.current) { 4.dp.roundToPx() }
+    val position = remember(gap) {
+        object : PopupPositionProvider {
+            override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize) =
+                sportsMenuPosition(anchorBounds, windowSize, layoutDirection, popupContentSize, gap)
+        }
+    }
+    LaunchedEffect(open, restoreFocus) {
+        if (!open && restoreFocus) {
+            withFrameNanos { }
+            runCatching { button.requestFocus() }
+            restoreFocus = false
+        }
+    }
     Box {
-        Pill(label, modifier.focusRequester(button), selected = open) { open = !open }
-        if (open) {
+        Pill(label, modifier.focusRequester(button), selected = open) { if (options.isNotEmpty()) open = true }
+        if (open && options.isNotEmpty()) {
             val current = remember { FocusRequester() }
-            val close = { leaving[0] = true; runCatching { button.requestFocus() }; open = false }
-            BackHandler(onBack = close)
-            // Takes no room: drawn below the button, over the page.
-            Column(Modifier.layout { m, c -> val p = m.measure(c.copy(minWidth = 0, minHeight = 0, maxHeight = androidx.compose.ui.unit.Constraints.Infinity))
-                    layout(0, 0) { p.place(0, 38.dp.roundToPx()) } }
-                .width(280.dp).heightIn(max = 360.dp).clip(RoundedCornerShape(14.dp)).background(Color(0xF21A1C24)).padding(6.dp)
-                .focusProperties { exit = { if (leaving[0]) FocusRequester.Default else FocusRequester.Cancel } }.focusGroup().verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                options.forEachIndexed { i, o ->
-                    Pill(o, (if (i == selected.coerceAtLeast(0)) Modifier.focusRequester(current) else Modifier).fillMaxWidth(), selected = i == selected) { close(); onPick(i) }
+            val close = { restoreFocus = true; open = false }
+            Popup(popupPositionProvider = position, onDismissRequest = close, properties = PopupProperties(focusable = true)) {
+                val shape = RoundedCornerShape(14.dp)
+                Column(Modifier.width(280.dp).heightIn(max = 360.dp).clip(shape).background(Color(0xFF1A1C24))
+                    .border(1.dp, Color(0x60FFFFFF), shape).padding(6.dp)
+                    .focusProperties { exit = { FocusRequester.Cancel } }.focusGroup().verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    options.forEachIndexed { i, o ->
+                        Pill(o, (if (i == selected.coerceIn(0, options.lastIndex)) Modifier.focusRequester(current) else Modifier).fillMaxWidth(), selected = i == selected) {
+                            close()
+                            onPick(i)
+                        }
+                    }
                 }
+                LaunchedEffect(selected, options.size) { withFrameNanos { }; runCatching { current.requestFocus() } }
             }
-            LaunchedEffect(Unit) { leaving[0] = false; runCatching { current.requestFocus() } }
         }
     }
 }

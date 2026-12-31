@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="epg_no_programmes">Ingen programmer i den valgte periode. Kontrollér EPG-kilden og boksens dato og klokkeslæt.</string>
+</resources>

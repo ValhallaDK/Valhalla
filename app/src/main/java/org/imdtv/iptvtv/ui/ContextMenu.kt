@@ -110,7 +110,13 @@ internal fun MenuFrame(title: String, onDismiss: () -> Unit, /** Beside the list
                     else Modifier.heightIn(max = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp - 64).dp))
                 .clip(RoundedCornerShape(12.dp)).background(Color(0xF2101A3A)).padding(20.dp),
         ) {
-            Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = LocalTheme.current.colors.muted, maxLines = 2,
+            if (LocalPointerNavigation.current) {
+                Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    PointerBackButton(onBack = onDismiss)
+                    Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = LocalTheme.current.colors.muted,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                }
+            } else Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = LocalTheme.current.colors.muted, maxLines = 2,
                 overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(bottom = 10.dp))
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(2.dp)) { content(first) } // compact: the channel menu's 13 items fit a 1080p screen unscrolled
@@ -120,12 +126,13 @@ internal fun MenuFrame(title: String, onDismiss: () -> Unit, /** Beside the list
         if (side == null) body()
         else androidx.compose.foundation.layout.Row(verticalAlignment = Alignment.CenterVertically) { body(); androidx.compose.foundation.layout.Spacer(Modifier.width(20.dp)); side() }
     }
-    val glass = LocalTheme.current.id.let { it in setOf(org.imdtv.iptvtv.data.settings.ThemeId.CELESTIAL_GLASS, org.imdtv.iptvtv.data.settings.ThemeId.LIQUID_GLASS, org.imdtv.iptvtv.data.settings.ThemeId.CELESTIAL_Q) }
+    val glass = LocalTheme.current.id.let { it.usesModernGuide || it == org.imdtv.iptvtv.data.settings.ThemeId.CELESTIAL_Q }
     if (glass) SidePanel(onDismiss, side, okGuard = { e ->
         if (armed || e.key !in OK_KEYS) false
         else if (e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0) { armed = true; false } else true
     }) {
         Row(Modifier.padding(start = 14.dp, bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (LocalPointerNavigation.current) PointerBackButton(onBack = onDismiss, modifier = Modifier.padding(end = 12.dp))
             LocalMenuIcon.current?.let { androidx.compose.foundation.layout.Box(Modifier.padding(end = 12.dp).width(56.dp).then(Modifier.height(34.dp)), contentAlignment = Alignment.Center) { it() } }
             Text(title, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = LocalTheme.current.colors.muted, maxLines = 3, overflow = TextOverflow.Ellipsis)
         }
@@ -150,7 +157,7 @@ private fun SidePanel(onDismiss: () -> Unit, side: (@Composable () -> Unit)?, ok
                 if (side != null) androidx.compose.foundation.layout.Box(Modifier.padding(end = 24.dp)) { side() }
             }
             Column(Modifier.layout { m, c -> val pl = m.measure(c); layout(pl.width, pl.height) { pl.place((pl.width * slide.value).toInt(), 0) } }
-                .onPreviewKeyEvent(okGuard).width(460.dp).fillMaxHeight().background(Color(0xF7101A3A))
+                .onPreviewKeyEvent(okGuard).width(460.dp).fillMaxHeight().background(LocalTheme.current.let { if (it.id.isPremium) it.colors.panel else Color(0xF7101A3A) })
                 .padding(horizontal = 28.dp, vertical = 36.dp), content = body)
         }
     }
@@ -162,12 +169,15 @@ internal fun MenuItem(label: String, modifier: Modifier, enabled: Boolean = true
                       /** A highlighted tag after the label, e.g. NEW! */ badge: String? = null, onFocused: () -> Unit = {}, onClick: () -> Unit) {
     // Disabled: still focusable so it reads as unavailable, greyed, OK does nothing.
     FocusBox(onClick = { if (enabled) onClick() }, modifier = modifier, onFocused = onFocused) { f ->
-        val fg = if (!enabled) Color(0x80FFFFFF).let { if (f) Color(0x99000000) else it } else if (f) Color.Black else Color.White
+        val theme = LocalTheme.current
+        val focusedText = if (theme.id.isPremium) theme.colors.onFocus else Color.Black
+        val focusedFill = if (theme.id.isPremium) theme.colors.focus else Color.White
+        val fg = if (!enabled) { if (f) focusedText.copy(alpha = .6f) else Color(0x80FFFFFF) } else if (f) focusedText else Color.White
         // The menu's first focus lands before the dialog has its size, so a current choice far down a long list (Audio sync)
         // stayed below the edge: scroll to it once laid out.
         val bring = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
         if (f) LaunchedEffect(Unit) { withFrameNanos { }; bring.bringIntoView() }
-        Row(Modifier.fillMaxWidth().bringIntoViewRequester(bring).clip(RoundedCornerShape(8.dp)).background(if (f) Color.White else Color.Transparent)
+        Row(Modifier.fillMaxWidth().bringIntoViewRequester(bring).clip(RoundedCornerShape(8.dp)).background(if (f) focusedFill else Color.Transparent)
             .padding(horizontal = 14.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
             androidx.compose.foundation.layout.Column(Modifier.weight(1f)) {
                 Text(label, fontSize = 15.sp, color = fg)

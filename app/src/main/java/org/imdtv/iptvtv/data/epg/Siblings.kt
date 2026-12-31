@@ -13,17 +13,30 @@ import org.imdtv.iptvtv.data.catalogue.detectCountry
  */
 fun borrowSiblings(channels: List<ChannelEntity>, countryOf: (ChannelEntity) -> String?, links: List<EpgLinkEntity>): List<EpgLinkEntity> {
     val byChannel = links.associateBy { it.channelId }
-    // Both per channel and regex-heavy (46k channels); sequential so the caller's low priority (GuideWork) holds.
-    val keyOf = channels.stream().map { it.id to logoKey(it.name)?.key }.collect(java.util.stream.Collectors.toList()).toMap()
-    // A mixed category ("SPORTS") has no country: fall back to the channel's own prefix ("DE: Sport").
-    val country = channels.stream().map { it.id to (countryOf(it) ?: detectCountry(it.name)) }.collect(java.util.stream.Collectors.toList()).toMap()
-    val donors = channels.filter { byChannel[it.id]?.isNoGuide == false && keyOf[it.id] != null }
-        .groupBy { keyOf[it.id] to country[it.id] }
-        .mapValues { (_, cs) -> byChannel.getValue((cs.firstOrNull { byChannel.getValue(it.id).manual } ?: cs.minBy { it.id }).id) }
+    if (channels.all { it.id in byChannel } || links.none { !it.isNoGuide }) return emptyList()
+    // Only calculate keys for channels that can donate or still need a guide. Cache duplicate playlist names.
+    val keys = HashMap<String, String?>()
+    fun key(c: ChannelEntity): String? {
+        if (c.name !in keys) keys[c.name] = logoKey(c.name)?.key
+        return keys[c.name]
+    }
+    val countries = HashMap<String, String?>()
+    fun country(c: ChannelEntity): String? = countryOf(c) ?: run {
+        if (c.name !in countries) countries[c.name] = detectCountry(c.name)
+        countries[c.name]
+    }
+    // Same priority as before: first manual donor, otherwise lowest channel id.
+    val donors = HashMap<Pair<String, String?>, EpgLinkEntity>()
+    for (c in channels) {
+        val link = byChannel[c.id]?.takeUnless { it.isNoGuide } ?: continue
+        val k = (key(c) ?: continue) to country(c)
+        val old = donors[k]
+        if (old == null || !old.manual && (link.manual || link.channelId < old.channelId)) donors[k] = link
+    }
     return channels.mapNotNull { c ->
         if (c.id in byChannel) return@mapNotNull null
-        val key = keyOf[c.id] ?: return@mapNotNull null
-        donors[key to country[c.id]]?.let { EpgLinkEntity(c.id, it.sourceId, it.xmltvId, manual = false) }
+        val k = (key(c) ?: return@mapNotNull null) to country(c)
+        donors[k]?.let { EpgLinkEntity(c.id, it.sourceId, it.xmltvId, manual = false) }
     }
 }
 

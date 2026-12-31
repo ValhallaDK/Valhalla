@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="setup_categories_title">Organise your playlist</string>
+    <string name="setup_categories_expl">Choose which categories to show and arrange their order separately for TV, movies and series.</string>
+    <string name="setup_save_continue">Save and continue</string>
+    <string name="setup_live">TV</string>
+    <string name="setup_movies">Movies</string>
+    <string name="setup_series">Series</string>
+    <string name="setup_all_countries">All countries</string>
+    <string name="setup_back_countries">Countries</string>
+    <string name="setup_show_all">Show all</string>
+    <string name="setup_hide_all">Hide all</string>
+    <string name="setup_sort_mode">Sort categories</string>
+    <string name="setup_visibility_mode">Visibility</string>
+    <string name="setup_select_filtered">Select filtered</string>
+    <string name="setup_move_top">Move to top</string>
+    <string name="setup_move_up">Up</string>
+    <string name="setup_move_down">Down</string>
+    <string name="setup_move_bottom">Bottom</string>
+    <string name="setup_az">A–Z</string>
+    <string name="setup_sort_hint">OK: select · Left: Move to top · Selected: %1$d</string>
+    <string name="setup_visibility_hint">Visible: %1$d of %2$d categories in this filter. Select a row to show or hide it.</string>
+    <string name="setup_no_categories">No categories in this filter</string>
+    <string name="setup_hidden">Hidden</string>
+    <string name="setup_visible">Visible</string>
+    <string name="pointer_back">Back</string>
+    <string name="setup_country_top">Move country to top</string>
+    <string name="setup_auto_sort_notice">Automatic TV category sorting overrides custom order. Turning it off applies to all playlists.</string>
+    <string name="setup_use_manual">Use saved order</string>
+    <string name="setup_discover_title">Discovering countries and categories</string>
+    <string name="setup_discover_expl">Choose your content before the full catalogue, TV guide and metadata are loaded.</string>
+    <string name="setup_loading_selected_expl">TV guide and metadata wait until your choices are saved and the playlist is ready.</string>
+    <string name="setup_guide_wait">After category setup</string>
+    <string name="setup_show_hidden_countries">Show hidden countries</string>
+    <string name="setup_show_hidden_countries_expl">Show countries and languages you previously hid so you can enable them again.</string>
+    <string name="setup_hide_excluded_countries">Hide excluded countries</string>
+</resources>

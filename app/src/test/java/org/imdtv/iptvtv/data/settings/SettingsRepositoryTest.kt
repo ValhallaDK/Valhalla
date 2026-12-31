@@ -32,7 +32,7 @@ class SettingsRepositoryTest {
         val s = AppSettings(ThemeId.CELESTIAL_GLASS, true, AudioDecoder.HARDWARE, false, false, true, 24, true, false, 14, 0, 42L, true)
             .copy(logoSize = LogoSize.LARGE, multiPip = true, timeshiftMinutes = 30, subtitlesOn = true, subtitleLanguage = "fr", zapLeftRight = true, backToFullScreen = true, showChannelNumbers = false, themeDark = true, clock24h = false, playerClock = PlayerClock.LIVE, liveSubtitlesOn = true, headerSize = HeaderSize.SMALL, previewFade = false, vodTwoRows = true,
                 showDate = false, themeLooks = mapOf("CELESTIAL_GLASS" to "TEAL;true;7;MEDIUM;false"), guidesOff = setOf("https://g/ie1.xml.gz"), channelWidth = ChannelWidth.LARGE, dpadKeys = "LEFT=GUIDE")
-            .copy(topMenuOrder = listOf("SETTINGS", "LIVE"), topMenuNames = mapOf("LIVE" to "TV Guide = now"), topMenuHidden = setOf("SPORTS"), topMenuStyle = TopMenuStyle.ICON, topMenuDim = TopMenuDim.STRONG, topMenuOpenOnHighlight = true, homeHidden = setOf("sport", "multiview"), homeOrder = listOf("recent", "movies"))
+            .copy(topMenuOrder = listOf("SETTINGS", "LIVE"), topMenuNames = mapOf("LIVE" to "TV Guide = now"), topMenuHidden = setOf("SPORTS"), topMenuStyle = TopMenuStyle.ICON, topMenuDim = TopMenuDim.STRONG, topMenuOpenOnHighlight = true, homeHidden = setOf("sport", "multiview"), homeOrder = listOf("recent", "movies", "radar"), radarInterests = setOf("HISTORY", "NEWS"), categoryCountryPriority = "DK,SE,NO")
         repo.update { s }
         assertEquals(s, repo.settings.first())
     }
@@ -73,7 +73,7 @@ class SettingsRepositoryTest {
     }
 
     @Test fun eachThemeKeepsItsOwnLook() {
-        val liquid = AppSettings().copy(headerSize = HeaderSize.MEDIUM, themeColour = ThemeColour.TEAL).withTheme(ThemeId.LIQUID_GLASS)
+        val liquid = AppSettings(theme = ThemeId.CELESTIAL_GLASS).copy(headerSize = HeaderSize.MEDIUM, themeColour = ThemeColour.TEAL).withTheme(ThemeId.LIQUID_GLASS)
         assertEquals(HeaderSize.LARGE, liquid.headerSize) // Celestial's Medium doesn't carry over
         assertEquals(ThemeColour.DEFAULT, liquid.themeColour)
         val back = liquid.copy(guideRows = 8).withTheme(ThemeId.CELESTIAL_GLASS)
@@ -105,10 +105,16 @@ class SettingsRepositoryTest {
     }
 
     @Test fun themeRoundTrips() = runTest {
-        repo.update { it.copy(theme = ThemeId.CELESTIAL_GLASS) }
-        assertEquals(ThemeId.CELESTIAL_GLASS, repo.settings.first().theme)
+        for (id in ThemeId.selectable) {
+            repo.update { it.copy(theme = id) }
+            assertEquals(id, repo.settings.first().theme)
+        }
+        for (id in ThemeId.entries.filterNot { it.isSelectable }) {
+            prefs.edit { it[stringPreferencesKey("theme")] = id.name }
+            assertEquals(ThemeId.VALHALLA_GOLD, repo.settings.first().theme)
+        }
         prefs.edit { it[stringPreferencesKey("theme")] = "MIDNIGHT" }
-        assertEquals(ThemeId.CELESTIAL_GLASS, repo.settings.first().theme)
+        assertEquals(ThemeId.VALHALLA_GOLD, repo.settings.first().theme)
     }
 
     @Test fun themeColourRoundTripsAndUnknownReadsDefault() = runTest {

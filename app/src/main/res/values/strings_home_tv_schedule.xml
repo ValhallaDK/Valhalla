@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_row_soon_danish">Starting soon – Danish TV</string>
+    <string name="home_row_sport_live">Sport – live now</string>
+    <string name="home_row_sport_soon">Sport starting soon</string>
+    <string name="home_row_tonight_danish">Tonight – Danish TV</string>
+</resources>

@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="epg_no_programmes">No programmes in the selected period. Check EPG source and device time.</string>
+</resources>

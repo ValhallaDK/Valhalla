@@ -41,6 +41,42 @@ class ProviderRepositoryTest {
         afterSync = afterSync,
     )
 
+    @Test fun xtreamIgnoresOverridesAndDropsStaleLinksWithoutAffectingM3u() = runTest {
+        val r = repo()
+        val p = r.add(provider("panel", "http://other/xmltv.php").copy(type = ProviderType.XTREAM, password = "test"))
+        val dao = db.epgDao()
+        val panel = dao.sources(p).single()
+        assertEquals("http://h/xmltv.php?password=test", panel.url)
+        fill(p)
+        val id = db.channelDao().byProvider(p).single().id
+        val other = dao.insertSource(panel.copy(id = 0, url = "http://other/xmltv.php", priority = 1))
+        dao.upsertLinks(listOf(EpgLinkEntity(id, other, "stale", true)))
+        assertEquals(panel.id, r.xtreamGuide(p)?.id)
+        assertTrue(dao.links(p).isEmpty())
+        dao.upsertLinks(listOf(EpgLinkEntity(id, panel.id, "x", true, other, "fill")))
+        r.xtreamGuide(p)
+        assertEquals(EpgLinkEntity(id, panel.id, "x", true), dao.links(p).single())
+        dao.upsertLinks(listOf(EpgLinkEntity.noGuide(id)))
+        r.xtreamGuide(p)
+        assertTrue(dao.links(p).single().isNoGuide)
+        val m = r.add(provider("m", "http://m/guide"))
+        assertTrue(r.xtreamGuide(m) == null)
+        assertEquals("http://m/guide", dao.sources(m).single().url)
+    }
+
+    @Test fun pendingProvidersAreExcludedUntilSetupFinishes() = runTest {
+        val r = repo()
+        val ready = r.add(provider("a", "http://a/e.xml"))
+        val pending = r.add(provider("b", "http://b/e.xml").copy(setupPhase = org.imdtv.iptvtv.data.db.SETUP_CHOOSE))
+        assertEquals(listOf(ready), r.inUse(ready, Kind.MOVIE))
+        assertEquals(listOf(ready), r.inUse(pending, Kind.MOVIE))
+        assertNull(r.syncIfStale(pending))
+        db.providerDao().setSetupPhase(pending, org.imdtv.iptvtv.data.db.SETUP_IMPORT)
+        assertEquals(listOf(ready), r.inUse(ready, Kind.LIVE))
+        r.finishSetup(pending)
+        assertEquals(listOf(pending, ready), r.inUse(pending, Kind.MOVIE))
+    }
+
     @Test fun syncSucceedsWhenAfterSyncThrows() = runTest {
         val r = repo(afterSync = { throw java.io.IOException("github down") })
         val p = r.add(provider("a", "http://a/e.xml"))
@@ -83,6 +119,34 @@ class ProviderRepositoryTest {
         }
         assertNull(db.providerDao().get(p))
         assertTrue(sync.await().exceptionOrNull() is kotlinx.coroutines.CancellationException)
+    }
+
+    @Test fun removalCancelsAnActiveSyncAndRejectsQueuedSyncBeforeItStarts() = runTest {
+        val started = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val calls = java.util.concurrent.atomic.AtomicInteger()
+        val stuck = object : org.imdtv.iptvtv.data.source.PlaylistSource by FakeSource() {
+            override suspend fun liveCategories(): List<org.imdtv.iptvtv.data.model.Category> {
+                calls.incrementAndGet()
+                started.complete(Unit)
+                kotlinx.coroutines.awaitCancellation()
+            }
+        }
+        val r = ProviderRepository(db = db, sync = CatalogueSync(db), sourceFor = { stuck },
+            prefs = PreferenceDataStoreFactory.create(scope = backgroundScope) { tmp.newFile("prefs.preferences_pb") })
+        val p = r.add(provider("queued", "http://a/e.xml"))
+        val running = backgroundScope.async(kotlinx.coroutines.Dispatchers.Default) { runCatching { r.syncNow(p) } }
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            kotlinx.coroutines.withTimeout(10_000) {
+                started.await()
+                // Start a second caller; it is queued behind the first sync's provider lock.
+                val queued = async(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { runCatching { r.syncNow(p) } }
+                r.remove(p)
+                assertTrue(queued.await().isFailure)
+            }
+        }
+        assertNull(db.providerDao().get(p))
+        assertTrue(running.await().exceptionOrNull() is kotlinx.coroutines.CancellationException)
+        assertEquals(1, calls.get()) // the queued sync never received a source callback
     }
 
     private fun provider(name: String, epg: String) = ProviderEntity(

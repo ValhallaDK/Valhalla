@@ -9,6 +9,7 @@ import androidx.room.Query
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonArray
@@ -76,6 +77,10 @@ class TmdbRefused(val status: TmdbStatus) : Exception(status.name)
 
 data class TmdbMatch(val score: Double?, val id: Long?, val genres: List<Int> = emptyList(), val popularity: Double = 0.0)
 
+/** Localized display fields only. Title/episode names and playback IDs always remain the playlist's originals. */
+@Serializable
+data class DanishVodMetadata(val overview: String?, val genres: String?, val tmdbId: Long? = null, val originalLanguage: String? = null)
+
 class TmdbClient(private val http: OkHttpClient, private val base: HttpUrl = "https://api.themoviedb.org/".toHttpUrl()) {
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -91,6 +96,69 @@ class TmdbClient(private val http: OkHttpClient, private val base: HttpUrl = "ht
         return TmdbMatch(avg?.takeIf { votes >= MIN_VOTES }?.let { Math.round(it * 10) / 10.0 }, first["id"]?.jsonPrimitive?.longOrNull,
             genreIds(first), first["popularity"]?.jsonPrimitive?.doubleOrNull ?: 0.0)
     }
+
+    /** Fetches Danish details on demand, never changing the item's identity or playback information.
+     * Require an unambiguous title/year match instead of blindly using the first result.
+     * Prefer explicit Danish translations, then explicit English translations or the original English overview.
+     * If neither exists, the UI keeps the provider's metadata.
+     */
+    suspend fun danishMetadata(key: String, series: Boolean, name: String, year: Int?): DanishVodMetadata? {
+        if (key.isBlank()) return null
+        val title = org.imdtv.iptvtv.data.source.subtitleQuery(name).ifBlank { return null }
+        val wantedYear = tmdbKey(series, name, year)?.substringAfterLast('|')?.toIntOrNull()
+        val titleField = if (series) "name" else "title"
+        val originalField = if (series) "original_name" else "original_title"
+        val dateField = if (series) "first_air_date" else "release_date"
+        fun norm(s: String) = org.imdtv.iptvtv.data.search.foldForSearch(s).trim()
+        val wanted = norm(title)
+        if (wanted.isBlank()) return null
+        suspend fun matches(language: String): List<kotlinx.serialization.json.JsonObject> {
+            val searchUrl = base.newBuilder().addPathSegments(if (series) "3/search/tv" else "3/search/movie")
+                .addQueryParameter("query", title).addQueryParameter("language", language)
+                .apply { if (wantedYear != null) addQueryParameter(if (series) "first_air_date_year" else "year", "$wantedYear") }.build()
+            return json.parseToJsonElement(get(key, searchUrl)).jsonObject["results"]?.jsonArray.orEmpty().map { it.jsonObject }
+                .filter { row ->
+                    listOfNotNull(row.text(titleField), row.text(originalField)).any { norm(it) == wanted } &&
+                        (wantedYear == null || row.text(dateField)?.take(4)?.toIntOrNull() == wantedYear)
+                }.distinctBy { it["id"]?.jsonPrimitive?.longOrNull }
+        }
+        // Some non-English originals are listed by the provider under their international English title.
+        // Look that up only when the Danish search has no exact match; don't guess between ambiguous results.
+        val danishMatches = matches("da-DK")
+        val matching = if (danishMatches.isEmpty()) matches("en-US") else danishMatches
+        val id = matching.singleOrNull()?.get("id")?.jsonPrimitive?.longOrNull ?: return null
+        val detailUrl = base.newBuilder().addPathSegments(if (series) "3/tv/$id" else "3/movie/$id")
+            .addQueryParameter("language", "da-DK").addQueryParameter("append_to_response", "translations").build()
+        val detail = json.parseToJsonElement(get(key, detailUrl)).jsonObject
+        val language = detail.text("original_language")
+        val genres = detail["genres"]?.jsonArray.orEmpty().mapNotNull { element ->
+            val g = element.jsonObject
+            DANISH_GENRES[g["id"]?.jsonPrimitive?.longOrNull?.toInt()] ?: g.text("name")
+        }
+            .joinToString(", ").ifBlank { null }
+        return DanishVodMetadata(preferredOverview(detail, language), genres, id, language)
+    }
+
+    /** Fetch just a visible episode's overview. Do not replace its title, thumbnail, season/episode numbers or stream URL. */
+    suspend fun danishEpisodeOverview(key: String, seriesId: Long, season: Int, episode: Int, originalLanguage: String?): String? {
+        if (key.isBlank() || season < 0 || episode <= 0) return null
+        val url = base.newBuilder().addPathSegments("3/tv/$seriesId/season/$season/episode/$episode")
+            .addQueryParameter("language", "da-DK").addQueryParameter("append_to_response", "translations").build()
+        return preferredOverview(json.parseToJsonElement(get(key, url)).jsonObject, originalLanguage)
+    }
+
+    private fun preferredOverview(detail: kotlinx.serialization.json.JsonObject, originalLanguage: String?): String? {
+        val translations = detail["translations"]?.jsonObject?.get("translations")?.jsonArray.orEmpty().map { it.jsonObject }
+        fun translation(language: String, country: String): String? =
+            translations.filter { it.text("iso_639_1") == language }
+                .sortedByDescending { it.text("iso_3166_1") == country }
+                .firstNotNullOfOrNull { it["data"]?.jsonObject?.text("overview") }
+        return translation("da", "DK") ?: detail.text("overview").takeIf { originalLanguage == "da" }
+            ?: translation("en", "US") ?: detail.text("overview").takeIf { originalLanguage == "en" }
+    }
+
+    private fun kotlinx.serialization.json.JsonObject.text(field: String): String? =
+        this[field]?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }
 
     /** Genre id → name in [language] (ISO 639-1). */
     suspend fun genres(key: String, series: Boolean, language: String): Map<Int, String> {
@@ -139,23 +207,43 @@ class TmdbClient(private val http: OkHttpClient, private val base: HttpUrl = "ht
         runCatching { get(key, base.newBuilder().addPathSegments("3/configuration").build()); TmdbStatus.OK }
             .getOrElse { (it as? TmdbRefused)?.status ?: TmdbStatus.OFFLINE }
 
-    private suspend fun get(key: String, url: HttpUrl): String = withContext(Dispatchers.IO) {
+    private suspend fun get(key: String, url: HttpUrl): String = kotlinx.coroutines.suspendCancellableCoroutine { continuation ->
         val k = key.trim()
         // A v4 read token is a JWT ("eyJ…"); anything else is a v3 key.
         val req = if (k.startsWith("eyJ")) Request.Builder().url(url).header("Authorization", "Bearer $k")
                   else Request.Builder().url(url.newBuilder().addQueryParameter("api_key", k).build())
-        http.newCall(req.header("Accept", "application/json").build()).execute().use { r ->
-            when {
-                r.code == 401 -> throw TmdbRefused(TmdbStatus.REFUSED)
-                r.code == 429 -> throw TmdbRefused(TmdbStatus.BUSY)
-                // The message only: the URL holds the key.
-                !r.isSuccessful -> throw java.io.IOException("TMDB HTTP ${r.code}")
+        val call = http.newCall(req.header("Accept", "application/json").build())
+        continuation.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : okhttp3.Callback {
+            override fun onFailure(call: okhttp3.Call, e: java.io.IOException) {
+                continuation.resumeWith(Result.failure(e))
             }
-            r.body?.string().orEmpty()
-        }
+            override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
+                val result = runCatching { response.use { r ->
+                    when {
+                        r.code == 401 -> throw TmdbRefused(TmdbStatus.REFUSED)
+                        r.code == 429 -> throw TmdbRefused(TmdbStatus.BUSY)
+                        // The message only: the URL holds the key.
+                        !r.isSuccessful -> throw java.io.IOException("TMDB HTTP ${r.code}")
+                    }
+                    r.body?.string().orEmpty()
+                } }
+                continuation.resumeWith(result)
+            }
+        })
     }
 
-    companion object { const val MIN_VOTES = 10L }
+    companion object {
+        const val MIN_VOTES = 10L
+        private val DANISH_GENRES = mapOf(
+            28 to "Action", 12 to "Eventyr", 16 to "Animation", 35 to "Komedie", 80 to "Krimi",
+            99 to "Dokumentar", 18 to "Drama", 10751 to "Familie", 14 to "Fantasy", 36 to "Historie",
+            27 to "Gyser", 10402 to "Musik", 9648 to "Mysterium", 10749 to "Romantik",
+            878 to "Science fiction", 10770 to "TV-film", 53 to "Thriller", 10752 to "Krig", 37 to "Western",
+            10759 to "Action og eventyr", 10762 to "Børn", 10763 to "Nyheder", 10764 to "Reality",
+            10765 to "Science fiction og fantasy", 10766 to "Sæbeopera", 10767 to "Talkshow", 10768 to "Krig og politik"
+        )
+    }
 }
 
 /** Scores with a cache: a score is kept 7 days, a miss 1 day. Never throws; [status] keeps the last answer about the key. */
@@ -180,7 +268,7 @@ class TmdbRatings(private val client: TmdbClient, private val dao: TmdbDao,
             runCatching { client.search(key, series, title, y) }
                 .onSuccess { m -> status.value = TmdbStatus.OK; dao.put(TmdbScoreEntity(k, m.score, m.id, now()))
                     titles?.put(listOf(TmdbTitleEntity(k, m.genres.joinToString(","), m.popularity, now()))) }
-                .onFailure { status.value = (it as? TmdbRefused)?.status ?: TmdbStatus.OFFLINE; if (status.value == TmdbStatus.REFUSED) refused = key
+                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; status.value = (it as? TmdbRefused)?.status ?: TmdbStatus.OFFLINE; if (status.value == TmdbStatus.REFUSED) refused = key
                     android.util.Log.i("IptvTmdb", "No TMDB score: ${it.javaClass.simpleName}") }
                 .getOrNull()?.score
         }

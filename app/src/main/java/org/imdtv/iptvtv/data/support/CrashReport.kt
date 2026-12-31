@@ -22,14 +22,18 @@ import java.io.File
 object CrashReport {
     private const val STARTUP_MS = 30_000L
     private fun file(c: Context) = File(c.filesDir, "startup-crash.txt")
+    internal fun lastCrash(c: Context) = File(c.filesDir, "last-crash.txt")
 
     fun install(c: Context) {
         val f = file(c)
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { t, e ->
-            if (SystemClock.elapsedRealtime() - Process.getStartElapsedRealtime() < STARTUP_MS) runCatching {
-                f.writeText("IMD TV ${org.imdtv.iptvtv.BuildConfig.VERSION_NAME} · Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}) · " +
-                    "${Build.MANUFACTURER} ${Build.MODEL}\nThread: ${t.name}\n\n${e.stackTraceToString()}")
+            runCatching {
+                val report = ("ValhallaTV ${org.imdtv.iptvtv.BuildConfig.VERSION_NAME} · Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}) · " +
+                    "${Build.MANUFACTURER} ${Build.MODEL}\nThread: ${t.name}\n\n${e.stackTraceToString()}").take(64 * 1024)
+                // Keep later crashes for the existing, credential-scrubbed Send logs function too.
+                lastCrash(c).writeText(report)
+                if (SystemClock.elapsedRealtime() - Process.getStartElapsedRealtime() < STARTUP_MS) f.writeText(report)
             }
             previous?.uncaughtException(t, e)
         }
@@ -43,7 +47,7 @@ object CrashReport {
         val copy = Button(a).apply {
             setText(org.imdtv.iptvtv.R.string.crash_copy)
             setOnClickListener {
-                (a.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("IMD TV crash", text))
+                (a.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("ValhallaTV crash", text))
             }
         }
         val open = Button(a).apply {

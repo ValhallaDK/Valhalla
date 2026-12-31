@@ -14,7 +14,7 @@ object M3uParser {
     private val VOD_EXT = setOf("mp4", "mkv", "avi", "mov", "m4v", "wmv", "flv", "webm", "mpg", "mpeg")
 
     /** Streams line by line; never holds more than the parsed entries in memory. */
-    fun parse(input: InputStream): M3uParseResult {
+    fun parse(input: InputStream, checkActive: () -> Unit = {}): M3uParseResult {
         val entries = ArrayList<M3uEntry>()
         var skipped = 0
         val header = HashMap<String, String>() // #EXTM3U catchup defaults
@@ -25,7 +25,9 @@ object M3uParser {
         var drmKey: String? = null
         val propHeaders = LinkedHashMap<String, String>()
         input.bufferedReader(Charsets.UTF_8).useLines { lines ->
+            var read = 0
             for (raw in lines) {
+                if (read++ % 256 == 0) checkActive()
                 val line = raw.removePrefix("﻿").trim()
                 when {
                     line.isEmpty() -> Unit

@@ -17,7 +17,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
-import coil.compose.SubcomposeAsyncImage
+import coil.compose.AsyncImage
+import androidx.compose.runtime.mutableStateOf
 import org.imdtv.iptvtv.data.db.ChannelEntity
 import org.imdtv.iptvtv.data.logos.shownLogos
 import androidx.compose.runtime.getValue
@@ -73,10 +74,18 @@ fun ChannelLogo(ch: ChannelEntity, source: List<LogoKind>, modifier: Modifier = 
             Text((ch.customNumber ?: ch.number)?.toString()?.takeIf { LocalShowNumbers.current } ?: stringResource(R.string.live_logo_tv), fontSize = fontSize, fontWeight = FontWeight.Bold, color = Color.White)
         }
     }
-    val urls = shownLogos(ch, source)
+    val urls = remember(ch, source) { shownLogos(ch, source) }
     var tried by remember(urls) { mutableIntStateOf(0) } // failed loads so far: e.g. tv-logos unreachable → playlist logo
     val url = urls.getOrNull(tried)
     if (url == null) Box(modifier) { tile() }
-    else SubcomposeAsyncImage(url, null, modifier, contentScale = ContentScale.Fit, loading = { tile() }, error = { tile() },
-        onError = { if (tried < urls.size) tried++ })
+    else {
+        var loaded by remember(url) { mutableStateOf(false) }
+        Box(modifier, propagateMinConstraints = true) {
+            AsyncImage(url, null, contentScale = ContentScale.Fit,
+                onLoading = { loaded = false },
+                onSuccess = { loaded = true },
+                onError = { loaded = false; if (tried < urls.size) tried++ })
+            if (!loaded) Box(Modifier.matchParentSize()) { tile() }
+        }
+    }
 }

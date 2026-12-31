@@ -1,0 +1,7 @@
+<resources>
+    <string name="category_country_priority">優先する国 %1$d</string>
+    <string name="category_country_priority_expl">ライブTVでこの国のカテゴリーを先頭に表示します。お気に入りと独自カテゴリーの位置は変わりません。</string>
+    <string name="category_country_priority_more">残りのカテゴリーより前に表示する国を追加します。</string>
+    <string name="valhalla_danish_tv">デンマークのTVアプリ</string>
+    <string name="valhalla_fork_about">IMD TVのデンマーク版。GPL-3.0で配布されています。</string>
+</resources>

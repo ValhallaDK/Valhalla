@@ -46,6 +46,91 @@ class CategoryRepositoryTest {
     }
 
     @Test
+    fun jumpToEndsAndRestoreKeepsHiddenAndOtherKinds() = runTest {
+        val p = db.insertTestProvider()
+        db.categoryDao().upsert(listOf(
+            CategoryEntity(providerId = p, kind = Kind.LIVE, remoteId = "a", name = "A", sortOrder = 0),
+            CategoryEntity(providerId = p, kind = Kind.LIVE, remoteId = "b", name = "B", sortOrder = 1, hidden = true),
+            CategoryEntity(providerId = p, kind = Kind.LIVE, remoteId = "c", name = "C", sortOrder = 2),
+            CategoryEntity(providerId = p, kind = Kind.MOVIE, remoteId = "m", name = "M", sortOrder = 7),
+        ))
+        val c = id(p, "c")
+        suspend fun all() = db.categoryDao().all(p, Kind.LIVE).map { it.remoteId }
+        repo.moveTo(p, Kind.LIVE, c, 0)
+        assertEquals(listOf("c", "a", "b"), all())
+        repo.moveTo(p, Kind.LIVE, c, Int.MAX_VALUE)
+        assertEquals(listOf("a", "b", "c"), all())
+        repo.moveTo(p, Kind.LIVE, c, 1)
+        assertEquals(listOf("a", "c", "b"), all())
+        assertEquals(listOf("a", "c"), order(p))
+        assertEquals(7, db.categoryDao().all(p, Kind.MOVIE).single().sortOrder)
+    }
+
+    @Test
+    fun moveSelectedToTopKeepsBothBlocksOrderedAndOtherPlaylistsIntact() = runTest {
+        val p = db.insertTestProvider()
+        db.categoryDao().upsert(listOf(
+            CategoryEntity(providerId = p, kind = Kind.LIVE, remoteId = "a", name = "A", sortOrder = 0),
+            CategoryEntity(providerId = p, kind = Kind.LIVE, remoteId = "b", name = "B", sortOrder = 1, hidden = true),
+            CategoryEntity(providerId = p, kind = Kind.LIVE, remoteId = "c", name = "C", sortOrder = 2),
+            CategoryEntity(providerId = p, kind = Kind.LIVE, remoteId = "d", name = "D", sortOrder = 3),
+            CategoryEntity(providerId = p, kind = Kind.LIVE, remoteId = "e", name = "E", sortOrder = 4),
+            CategoryEntity(providerId = p, kind = Kind.MOVIE, remoteId = "m", name = "M", sortOrder = 7),
+        ))
+        val chosen = setOf(id(p, "e"), id(p, "b"), id(p, "d"), -999L)
+        assertEquals(3, repo.moveSelectedToTop(Kind.LIVE, mapOf(p to chosen, -999L to chosen)))
+        val all = db.categoryDao().all(p, Kind.LIVE)
+        assertEquals(listOf("b", "d", "e", "a", "c"), all.map { it.remoteId })
+        assertEquals(listOf(0, 1, 2, 3, 4), all.map { it.sortOrder })
+        assertEquals(listOf("d", "e", "a", "c"), order(p))
+        assertEquals(7, db.categoryDao().all(p, Kind.MOVIE).single().sortOrder)
+        assertEquals(0, repo.moveSelectedToTop(Kind.LIVE, emptyMap()))
+        assertEquals(3, repo.moveSelectedToTop(Kind.LIVE, mapOf(p to chosen)))
+        assertEquals(all, db.categoryDao().all(p, Kind.LIVE))
+    }
+
+    @Test
+    fun moveSelectedToTopAcrossPlaylistsNeverMovesCategoriesBetweenThem() = runTest {
+        val p = db.insertTestProvider("first")
+        val q = db.insertTestProvider("second")
+        db.categoryDao().upsert(listOf(
+            CategoryEntity(providerId = p, kind = Kind.MOVIE, remoteId = "a", name = "A", sortOrder = 0),
+            CategoryEntity(providerId = p, kind = Kind.MOVIE, remoteId = "b", name = "B", sortOrder = 1),
+            CategoryEntity(providerId = q, kind = Kind.MOVIE, remoteId = "c", name = "C", sortOrder = 0),
+            CategoryEntity(providerId = q, kind = Kind.MOVIE, remoteId = "d", name = "D", sortOrder = 1),
+        ))
+        val b = db.categoryDao().all(p, Kind.MOVIE).last().id
+        val d = db.categoryDao().all(q, Kind.MOVIE).last().id
+        assertEquals(2, repo.moveSelectedToTop(Kind.MOVIE, mapOf(p to setOf(b, d), q to setOf(d))))
+        assertEquals(listOf("b", "a"), db.categoryDao().all(p, Kind.MOVIE).map { it.remoteId })
+        assertEquals(listOf("d", "c"), db.categoryDao().all(q, Kind.MOVIE).map { it.remoteId })
+    }
+
+    @Test
+    fun initialSetupSavesOnlyVisibilityAndOrderAndSurvivesCatalogueRefresh() = runTest {
+        val p = db.insertTestProvider("first")
+        val q = db.insertTestProvider("second")
+        val source = FakeSource(liveCats = listOf(live("1", "DK A"), live("2", "GB B"), live("3", "DK C")),
+            channels = listOf(channel("x", "X", cat = "1")))
+        val sync = CatalogueSync(db)
+        sync.sync(p, source)
+        sync.sync(q, source)
+        val before = db.categoryDao().all(p, Kind.LIVE)
+        val other = db.categoryDao().all(q, Kind.LIVE)
+        val first = before.first()
+        db.categoryDao().update(first.copy(customName = "My name", parentalLock = true))
+        val draft = setupVisibility(moveSetupCategories(before, Kind.LIVE, setOf(before.last().id), SetupMove.TOP), setOf(before[1].id), false)
+        repo.saveSetup(p, draft + other.map { it.copy(hidden = true) })
+        sync.sync(p, source)
+        val saved = db.categoryDao().all(p, Kind.LIVE)
+        assertEquals(listOf("3", "1", "2"), saved.map { it.remoteId })
+        assertEquals(listOf("3", "1"), order(p))
+        assertEquals("My name", saved.single { it.id == first.id }.customName)
+        org.junit.Assert.assertTrue(saved.single { it.id == first.id }.parentalLock)
+        assertEquals(other, db.categoryDao().all(q, Kind.LIVE))
+    }
+
+    @Test
     fun hiddenAndOrderSurviveSync() = runTest {
         val p = db.insertTestProvider()
         val src = FakeSource(liveCats = listOf(live("1", "A"), live("2", "B"), live("3", "C")),

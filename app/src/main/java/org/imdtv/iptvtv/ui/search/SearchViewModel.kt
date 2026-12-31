@@ -72,24 +72,24 @@ class SearchViewModel(app: Application) : AndroidViewModel(app) {
         // Every playlist in use (user, 18 Dec), each result with its playlist's name. shortcut: the active playlist's name
         // clean-up applies to all of them; use each one's own if another playlist's names look wrong.
         c.search.universal(p, strip, q, vod = { k -> c.providerRepository.inUse(p, k) }, live = true)
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000, replayExpirationMillis = 30000), null)
 
     /** Guide (EPG) matches, split at midnight: airing or starting today, and later. Its own flow, so the slower guide never holds up the rest. */
-    val guide: StateFlow<GuideResults?> = searchFlow(query, c.search.version) { q ->
+    val guide: StateFlow<GuideResults?> = searchFlow(query, c.search.guideVersion) { q ->
         val p = c.providerRepository.activeProviderId.first() ?: return@searchFlow GuideResults.EMPTY
         val strip = org.imdtv.iptvtv.data.catalogue.channelStrip(c.db.providerDao().get(p)?.nameStrip, c.settings.settings.first().removeNameSymbols, c.settings.settings.first().capitaliseNames)
         val now = System.currentTimeMillis()
         guideResults(c.providerRepository.inUse(p, Kind.LIVE).flatMap { c.search.guide(it, strip, q, now) }.sortedBy { it.p.start }, now)
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000, replayExpirationMillis = 30000), null)
 
     /** Catch-up matches (#75), newest first; empty with catch-up off. */
-    val past: StateFlow<Section<GuideHit>?> = searchFlow(query, c.search.version) { q ->
+    val past: StateFlow<Section<GuideHit>?> = searchFlow(query, c.search.guideVersion) { q ->
         val p = c.providerRepository.activeProviderId.first()
         val s = c.settings.settings.first()
         if (p == null || !s.catchUpOn) return@searchFlow Section(emptyList(), 0)
         val strip = org.imdtv.iptvtv.data.catalogue.channelStrip(c.db.providerDao().get(p)?.nameStrip, s.removeNameSymbols, s.capitaliseNames)
         c.search.past(p, strip, q, System.currentTimeMillis()).let { Section(it.take(50), it.size) }
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000, replayExpirationMillis = 30000), null)
 
     val logoSource: StateFlow<List<LogoKind>> = c.settings.settings.map { it.logoOrder }.distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings().logoOrder)

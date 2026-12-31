@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Android 12+ controls the initial system splash; the static in-app cover takes over on the first frame. -->
+    <style name="Theme.Valhalla.Starting" parent="@style/Theme.IptvTv">
+        <item name="android:windowBackground">@color/valhalla_splash_background</item>
+        <item name="android:windowSplashScreenBackground">@color/valhalla_splash_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/valhalla_splash_icon</item>
+    </style>
+</resources>

@@ -1,6 +1,7 @@
 package org.imdtv.iptvtv.data.source
 
 import kotlinx.coroutines.test.runTest
+import org.imdtv.iptvtv.data.db.insertTestProvider
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
@@ -21,6 +22,7 @@ class XtreamSourceTest {
     private val server = MockWebServer()
     private var authFixture = "auth_ok.json"
     private var authCode = 200
+    private var vodResponse: String? = null
 
     private fun fixture(name: String) = javaClass.getResource("/xtream/$name")!!.readText()
 
@@ -38,13 +40,199 @@ class XtreamSourceTest {
                         "6" -> """[{"name":"Only per category","stream_id":601},{"name":"BBC One HD","stream_id":101,"category_id":"6"}]"""
                         else -> "[]"
                     })
-                    "get_vod_streams" -> MockResponse().setBody(fixture("vod_streams.json"))
+                    "get_vod_streams" -> MockResponse().setBody(vodResponse ?: fixture("vod_streams.json"))
                     "get_series_info" -> MockResponse().setBody(fixture("series_info.json"))
                     else -> MockResponse().setBody("[]")
                 }
             }
         }
         server.start()
+    }
+
+    @Test fun selectedCatalogueFiltersFullVodResponsesAndKeepsHiddenGroups() = runTest {
+        val db = org.imdtv.iptvtv.data.db.inMemoryDb()
+        try {
+            val p = db.insertTestProvider()
+            val sync = org.imdtv.iptvtv.data.repo.CatalogueSync(db)
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    val url = request.requestUrl!!
+                    val action = url.queryParameter("action") ?: return MockResponse().setBody(fixture(authFixture))
+                    if (action.endsWith("_categories")) return MockResponse().setBody(
+                        """[{"category_id":"1","category_name":"DK|Sport"},{"category_id":"2","category_name":"UK|Sport"}]""")
+                    val field = if (action == "get_series") "series_id" else "stream_id"
+                    return MockResponse().setBody("""[{"$field":11,"category_id":"1","name":"Chosen"},{"$field":22,"category_id":"2","name":"Hidden"}]""")
+                }
+            }
+            assertTrue(sync.discoverSetupCategories(p, source()) { true })
+            val draft = db.categoryDao().allKinds(p).map { it.copy(hidden = it.remoteId != "1") }
+            org.imdtv.iptvtv.data.repo.CategoryRepository(db).saveSetup(p, draft, org.imdtv.iptvtv.data.db.SETUP_IMPORT)
+            val stages = mutableListOf<org.imdtv.iptvtv.data.repo.SyncStage>()
+            val first = sync.sync(p, source(), onStage = { stages += it })
+            assertEquals(listOf(1, 1, 1), listOf(first.channels, first.movies, first.series))
+            assertTrue(stages.filterIsInstance<org.imdtv.iptvtv.data.repo.SyncStage.Loading>().all { it.total == null || it.total == 1 })
+            assertEquals("11", db.channelDao().byProvider(p).single().remoteId)
+            assertEquals("11", db.movieDao().byProvider(p).single().remoteId)
+            assertEquals("11", db.seriesDao().byProvider(p).single().remoteId)
+            assertEquals(3, db.categoryDao().allKinds(p).count { it.remoteId == "2" && it.hidden })
+            db.providerDao().setSetupPhase(p, org.imdtv.iptvtv.data.db.SETUP_CONFIGURED)
+            db.categoryDao().setHiddenForKind(p, org.imdtv.iptvtv.data.model.Kind.MOVIE, true)
+            val next = sync.sync(p, source())
+            assertEquals(0, next.movies)
+            assertEquals(1, db.movieDao().byProvider(p).size)
+            val requests = List(server.requestCount) { server.takeRequest().requestUrl!! }
+                .filter { it.queryParameter("action") in setOf("get_live_streams", "get_vod_streams", "get_series") }
+            assertEquals(1, requests.count { it.queryParameter("action") == "get_vod_streams" })
+            assertEquals(5, requests.size)
+            assertTrue(requests.all {
+                if (it.queryParameter("action") == "get_live_streams") it.queryParameter("category_id") == "1"
+                else it.queryParameter("category_id") == null
+            })
+        } finally { db.close() }
+    }
+
+    @Test fun broadLiveSelectionStreamsOnceAndAsksOnlyForMissingGroups() = runTest {
+        val requested = java.util.concurrent.CopyOnWriteArrayList<String>()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val url = request.requestUrl!!
+                if (url.queryParameter("action") == null) return MockResponse().setBody(fixture(authFixture))
+                val group = url.queryParameter("category_id")
+                requested.add(group ?: "all")
+                if (group != null) return MockResponse().setBody("""[{"stream_id":66}]""")
+                return MockResponse().setBody((1..6).joinToString(prefix = "[", postfix = "]") {
+                    """{"stream_id":$it,"category_id":$it}"""
+                })
+            }
+        }
+        val src = source()
+        val selected = linkedSetOf("1","2","3","4","5")
+        assertEquals(selected.toList(), src.selectedChannels(selected).map { it.remoteId })
+        assertEquals(listOf("all"), requested.toList())
+        requested.clear()
+        val result = src.selectedChannels(selected + "7")
+        assertEquals(selected.toList() + "66", result.map { it.remoteId })
+        assertEquals("7", result.last().categoryRemoteId)
+        assertEquals(listOf("all","7"), requested.toList())
+    }
+
+    @Test fun selectedLiveOverlapsTwoCallsAfterProbeAndKeepsOrder() = runTest {
+        val both = java.util.concurrent.CountDownLatch(2)
+        val overlapped = java.util.concurrent.atomic.AtomicBoolean()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val url = request.requestUrl!!
+                if (url.queryParameter("action") == null) return MockResponse().setBody(fixture(authFixture))
+                val id = url.queryParameter("category_id") ?: return MockResponse().setResponseCode(400)
+                if (id == "2" || id == "3") {
+                    both.countDown()
+                    if (both.await(4, java.util.concurrent.TimeUnit.SECONDS)) overlapped.set(true)
+                }
+                return MockResponse().setBody("""[{"stream_id":$id,"ignored":{"large":[1,2]},"name":"TV $id"}]""")
+            }
+        }
+        val ids = linkedSetOf("1", "2", "3", "4")
+        assertEquals(ids.toList(), source().selectedChannels(ids).map { it.remoteId })
+        assertTrue(overlapped.get())
+        assertEquals(5, server.requestCount)
+    }
+
+    @Test fun mixedPanelReusesFirstResponseWithoutFetchingHiddenGroups() = runTest {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (request.requestUrl!!.queryParameter("action") == null) return MockResponse().setBody(fixture(authFixture))
+                return MockResponse().setBody((1..4).joinToString(prefix = "[", postfix = "]") {
+                    """{"stream_id":$it,"category_id":$it}"""
+                })
+            }
+        }
+        assertEquals(listOf("1", "3", "4"), source().selectedChannels(linkedSetOf("1","3","4")).map { it.remoteId })
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test fun refusedConcurrentRequestRetriesOnlyFailedGroupThenRunsAlone() = runTest {
+        val retried = java.util.concurrent.atomic.AtomicBoolean()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val url = request.requestUrl!!
+                if (url.queryParameter("action") == null) return MockResponse().setBody(fixture(authFixture))
+                val id = url.queryParameter("category_id") ?: return MockResponse().setResponseCode(400)
+                if (id == "2" && !retried.getAndSet(true)) return MockResponse().setResponseCode(403)
+                return MockResponse().setBody("""[{"stream_id":$id,"name":"TV $id"}]""")
+            }
+        }
+        val ids = linkedSetOf("1","2","3","4")
+        assertEquals(ids.toList(), source().selectedChannels(ids).map { it.remoteId })
+        assertEquals(6, server.requestCount)
+    }
+
+    @Test fun fullLibrariesKeepEverySelectedTitleAndRecoverMissingCategories() = runTest {
+        val src = source()
+        val calls = java.util.concurrent.CopyOnWriteArrayList<String>()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val url = request.requestUrl!!
+                val action = url.queryParameter("action") ?: return MockResponse().setBody(fixture(authFixture))
+                val field = if (action == "get_series") "series_id" else "stream_id"
+                val category = url.queryParameter("category_id")
+                calls.add("$action/$category")
+                if (category != null) return MockResponse().setBody("""[{"$field":999,"category_id":"$category"}]""")
+                return MockResponse().setBody((1..752).joinToString(prefix = "[", postfix = "]") {
+                    val group = if (it <= 750) 7 else 8
+                    """{"$field":$it,"name":"Title $it","category_id":$group}"""
+                })
+            }
+        }
+        val visible = linkedSetOf("7", "9")
+        val expected = (1..750).map { it.toString() } + "999"
+        assertEquals(expected, src.selectedMovies(visible).map { it.remoteId })
+        assertEquals(expected, src.selectedSeries(visible).map { it.remoteId })
+        assertEquals(listOf("get_vod_streams/null","get_vod_streams/9","get_series/null","get_series/9"), calls.toList())
+    }
+
+    @Test fun selectedMoviesFallBackToChosenGroupsWhenBulkIsRejected() = runTest {
+        val src = source()
+        val requested = java.util.concurrent.CopyOnWriteArrayList<String>()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val url = request.requestUrl!!
+                if (url.queryParameter("action") == null) return MockResponse().setBody(fixture(authFixture))
+                val id = url.queryParameter("category_id") ?: return MockResponse().setResponseCode(400)
+                requested.add(id)
+                return MockResponse().setBody("""[{"stream_id":"$id","name":"Movie $id"}]""")
+            }
+        }
+        assertTrue(src.selectedMovies(emptySet()).isEmpty())
+        assertEquals(0, server.requestCount)
+        val rows = src.selectedMovies(linkedSetOf("7", "19"))
+        assertEquals(listOf("7", "19"), requested.toList())
+        assertEquals(listOf("7", "19"), rows.map { it.categoryRemoteId })
+    }
+
+    @Test fun noSelectedMoviesOnFirstImportSkipsFilmCatalogue() = runTest {
+        val db = org.imdtv.iptvtv.data.db.inMemoryDb()
+        try {
+            val p = db.insertTestProvider()
+            val sync = org.imdtv.iptvtv.data.repo.CatalogueSync(db)
+            val movies = org.imdtv.iptvtv.data.model.Kind.MOVIE
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    val action = request.requestUrl!!.queryParameter("action")
+                    return when (action) {
+                        null -> MockResponse().setBody(fixture(authFixture))
+                        "get_vod_categories" -> MockResponse().setBody("""[{"category_id":"9","category_name":"US|Movies"}]""")
+                        else -> MockResponse().setResponseCode(400)
+                    }
+                }
+            }
+            assertTrue(sync.discoverSetupCategories(p, source()) { it == movies })
+            val draft = db.categoryDao().allKinds(p).map { it.copy(hidden = true) }
+            org.imdtv.iptvtv.data.repo.CategoryRepository(db).saveSetup(p, draft, org.imdtv.iptvtv.data.db.SETUP_IMPORT)
+            assertEquals(0, sync.sync(p, source(), loads = { it == movies }).movies)
+            assertTrue(db.movieDao().byProvider(p).isEmpty())
+            assertTrue(List(server.requestCount) { server.takeRequest().requestUrl!!.queryParameter("action") }
+                .none { it == "get_vod_streams" })
+        } finally { db.close() }
     }
 
     @After fun tearDown() = server.shutdown()
@@ -64,6 +252,16 @@ class XtreamSourceTest {
         assertEquals("6", all.single { it.remoteId == "601" }.categoryRemoteId)
         assertEquals("5", all.single { it.remoteId == "101" }.categoryRemoteId) // already listed: not duplicated or moved
         assertEquals(5, all.size)
+    }
+
+    @Test
+    fun liveCatalogueDoesNotFetchCategoriesTwice() = runTest {
+        val src = source()
+        src.liveCategories()
+        assertEquals(5, src.liveChannels().size)
+        val actions = List(server.requestCount) { server.takeRequest().requestUrl!!.queryParameter("action") }
+        assertEquals(1, actions.count { it == "get_live_categories" })
+        assertEquals(2, actions.count { it == "get_live_streams" }) // whole list plus the missing category
     }
 
     /** #75: an archive with no length is still catch-up. */
@@ -183,5 +381,36 @@ class XtreamSourceTest {
         assertNull(source().maxConnections())
         authFixture = "auth_ok.json"; authCode = 200
         assertNull(source().maxConnections()) // field missing
+    }
+
+    @Test fun streamsLargeVodCatalogueAndOmitsRowsWithoutId() = runTest {
+        vodResponse = (1..4500).joinToString(prefix = "[", postfix = ",{\"name\":\"missing id\"}]") {
+            """{"stream_id":$it,"name":"Film $it","category_id":"9","container_extension":"mkv"}"""
+        }
+        val movies = source().movies()
+        assertEquals(4500, movies.size)
+        assertEquals("1", movies.first().remoteId)
+        assertEquals("4500", movies.last().remoteId)
+        assertEquals("9", movies.last().categoryRemoteId)
+    }
+
+    @Test fun legitimateEmptyResponsesRemainCompatible() = runTest {
+        val src = source()
+        for (body in listOf("[]", "{}", "null")) {
+            vodResponse = body
+            assertTrue(src.movies().isEmpty())
+        }
+    }
+
+    @Test fun refusesErrorAndTruncatedCataloguesInsteadOfReturningEmpty() = runTest {
+        val src = source()
+        for (body in listOf("""{"error":"unavailable"}""", """[{"stream_id":1,"name":"Film"},""", "")) {
+            vodResponse = body
+            try {
+                src.movies()
+                fail("Incomplete or error response must not be published")
+            } catch (e: java.io.IOException) { /* expected */ }
+              catch (e: kotlinx.serialization.SerializationException) { /* expected */ }
+        }
     }
 }

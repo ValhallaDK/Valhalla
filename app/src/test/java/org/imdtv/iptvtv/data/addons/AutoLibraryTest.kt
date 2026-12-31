@@ -34,7 +34,8 @@ class AutoLibraryTest {
         }
     } }
 
-    private fun lib() = AutoLibrary(TmdbClient(OkHttpClient(), server.url("/")), dao, rows = { _, _ -> library }, inUse = { listOf(1L) },
+    private var readyProviders = listOf(1L)
+    private fun lib() = AutoLibrary(TmdbClient(OkHttpClient(), server.url("/")), dao, rows = { _, _ -> library }, inUse = { readyProviders },
         language = { "en" }, now = { 1_000_000_000L }, pause = {})
 
     @After fun stop() = server.shutdown()
@@ -44,6 +45,18 @@ class AutoLibraryTest {
         p.startsWith("/3/discover/movie") -> """{"results":[{"title":"Alien","release_date":"1979-05-25","genre_ids":[27],"popularity":50.0}]}"""
         p.startsWith("/3/search/movie") -> """{"results":[{"title":"Obscure Film","genre_ids":[18],"popularity":1.0}]}"""
         else -> """{"results":[]}"""
+    }
+
+    @Test fun noTmdbRequestsBeforeAPlaylistIsConfigured() = runTest {
+        answer(::ordinary)
+        readyProviders = emptyList()
+        val l = lib()
+        l.runOnce("k", listOf(Kind.MOVIE, Kind.SERIES), library = true, trending = true)
+        assertTrue(paths.isEmpty())
+        assertTrue(stored.isEmpty())
+        readyProviders = listOf(1L)
+        l.runOnce("k", listOf(Kind.MOVIE), library = true, trending = false)
+        assertTrue(paths.isNotEmpty())
     }
 
     @Test fun fillsGenreListsThenLooksUpTheRest() = runTest {

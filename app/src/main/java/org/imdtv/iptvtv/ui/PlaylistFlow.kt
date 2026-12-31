@@ -2,10 +2,13 @@ package org.imdtv.iptvtv.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -42,6 +45,7 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -56,9 +60,9 @@ import androidx.tv.material3.Text
 import coil.compose.SubcomposeAsyncImage
 import kotlinx.coroutines.delay
 import org.imdtv.iptvtv.R
-import org.imdtv.iptvtv.data.catalogue.PopularKind
-import org.imdtv.iptvtv.data.catalogue.PopularPick
-import org.imdtv.iptvtv.data.logos.TV_LOGOS_RAW
+
+
+
 import org.imdtv.iptvtv.data.model.Kind
 import org.imdtv.iptvtv.data.repo.SyncStage
 import org.imdtv.iptvtv.ui.settings.PillButton
@@ -66,13 +70,14 @@ import org.imdtv.iptvtv.ui.theme.LocalTheme
 import org.imdtv.iptvtv.work.EpgRefreshWorker
 import java.util.Locale
 
-enum class LoadRow { CONNECT, CHANNELS, MOVIES, SERIES, POPULAR }
+enum class LoadRow { CONNECT, CHANNELS, MOVIES, SERIES }
 
 /** A line of the loading screen: waiting ([startedAt] null), running, or [finished]. */
 data class LoadStep(val row: LoadRow, val startedAt: Long? = null, val finished: Boolean = false, val done: Int? = null, val total: Int? = null, val count: Int? = null)
 
 /** The loading screen's lines, as the importer reports them. */
 data class LoadState(val steps: List<LoadStep>) {
+    val liveReady: Boolean get() = steps.any { it.row == LoadRow.CHANNELS && it.finished && (it.count ?: 0) > 0 }
     private fun start(row: LoadRow, now: Long, done: Int? = null, total: Int? = null) = LoadState(steps.map {
         when {
             it.row == row -> it.copy(startedAt = it.startedAt ?: now, done = done, total = total)
@@ -92,9 +97,7 @@ data class LoadState(val steps: List<LoadStep>) {
     private val Kind.row get() = when (this) { Kind.LIVE -> LoadRow.CHANNELS; Kind.MOVIE -> LoadRow.MOVIES; Kind.SERIES -> LoadRow.SERIES }
 
     companion object {
-        fun of() = LoadState((LoadRow.entries - LoadRow.POPULAR).map { LoadStep(it) })
-        /** A playlist just added: looking for its well-known channels. */
-        fun popular(now: Long) = LoadState(listOf(LoadStep(LoadRow.POPULAR, startedAt = now)))
+        fun of() = LoadState(LoadRow.entries.map { LoadStep(it) })
     }
 }
 
@@ -120,18 +123,39 @@ internal fun Heading(title: String, text: String) {
 fun WelcomeScreen(phoneForm: @Composable (Modifier) -> Unit, onRemote: () -> Unit, onRestore: () -> Unit, onFollow: () -> Unit) {
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { withFrameNanos { }; runCatching { first.requestFocus() } }
-    Row(Modifier.fillMaxSize().padding(horizontal = 72.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(56.dp)) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            AppLogo(Modifier.height(32.dp))
-            Text(stringResource(R.string.pl_welcome), style = MaterialTheme.typography.headlineLarge, color = Color.White)
-            Text(stringResource(R.string.pl_welcome_expl), fontSize = 16.sp, color = LocalTheme.current.colors.muted)
-            Column(Modifier.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                PillButton(stringResource(R.string.pl_enter_remote), Modifier.focusRequester(first), onRemote)
-                PillButton(stringResource(R.string.pl_restore_backup), onClick = onRestore)
-                PillButton(stringResource(R.string.pl_sync_follower), onClick = onFollow)
+    BoxWithConstraints(Modifier.fillMaxSize().background(
+        Brush.linearGradient(listOf(Color(0xFF121416), Color(0xFF25201B), Color(0xFF382D21))))) {
+        val wide = maxWidth >= 720.dp
+        val short = maxHeight < 440.dp
+        val formWidth = if (maxWidth < 960.dp) 240.dp else 280.dp
+        val intro: @Composable (Modifier) -> Unit = { modifier ->
+            Column(modifier, verticalArrangement = Arrangement.spacedBy(if (short) 9.dp else 13.dp)) {
+                AppLogo(Modifier.height(if (short) 40.dp else 52.dp), onLight = false)
+                DanishIdentity(color = Color(0xFFEACD94))
+                Text(stringResource(R.string.pl_welcome), style = MaterialTheme.typography.headlineLarge, color = Color.White)
+                Text(stringResource(R.string.pl_welcome_expl), fontSize = 16.sp, color = Color(0xFFE3D9C8))
+                Column(Modifier.padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                    PillButton(stringResource(R.string.pl_enter_remote), Modifier.focusRequester(first), onRemote)
+                    PillButton(stringResource(R.string.pl_restore_backup), onClick = onRestore)
+                    PillButton(stringResource(R.string.pl_sync_follower), onClick = onFollow)
+                }
             }
         }
-        phoneForm(Modifier.width(280.dp))
+        if (wide) {
+            Row(Modifier.fillMaxSize().padding(horizontal = if (maxWidth < 960.dp) 40.dp else 64.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(if (maxWidth < 960.dp) 28.dp else 48.dp)) {
+                intro(Modifier.weight(1f))
+                phoneForm(Modifier.width(formWidth))
+            }
+        } else {
+            // Portrait devices and unusually small displays keep every action and the QR reachable.
+            Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                intro(Modifier.fillMaxWidth())
+                phoneForm(Modifier.widthIn(max = 280.dp).fillMaxWidth())
+            }
+        }
     }
 }
 
@@ -141,7 +165,7 @@ fun LoadingScreen(state: FormState, onLeave: () -> Unit) {
     val load = state.load ?: return
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { withFrameNanos { }; runCatching { first.requestFocus() } }
-    // Cancel undoes the import, so one press only asks. Leaving an edit, or skipping the well-known channels, loses nothing.
+    // Cancel undoes the import, so one press only asks. Leaving an edit or finishing setup loses nothing.
     val undoes = state.job != FormJob.EDIT && state.result == null
     var asking by remember { mutableStateOf(false) }
     val leave = { if (undoes) asking = true else onLeave() }
@@ -156,13 +180,20 @@ fun LoadingScreen(state: FormState, onLeave: () -> Unit) {
     Column(Modifier.fillMaxSize().padding(EDGE).padding(top = 36.dp)) {
         val finding = state.result != null // the playlist is added
         Heading(when {
+            state.discoveringCategories -> stringResource(R.string.setup_discover_title)
             finding || state.job == FormJob.ADD -> stringResource(R.string.pl_loading_title)
             state.job == FormJob.EDIT -> stringResource(R.string.pl_updating_title, state.name)
             state.job == FormJob.RESTORE -> stringResource(R.string.pl_restoring_title, state.name)
             else -> stringResource(R.string.pl_copying_title, state.name)
-        }.trim(), if (finding) state.name else stringResource(R.string.pl_loading_expl))
+        }.trim(), when {
+            state.discoveringCategories -> stringResource(R.string.setup_discover_expl)
+            state.job == FormJob.ADD -> stringResource(R.string.setup_loading_selected_expl)
+            finding -> state.name
+            else -> stringResource(R.string.pl_loading_expl)
+        })
         Column(Modifier.padding(vertical = 26.dp).width(560.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            load.steps.forEach { s ->
+            if (state.discoveringCategories) LoadLine(stringResource(R.string.setup_discover_title), null, running = true, done = false)
+            else load.steps.forEach { s ->
                 val value = when {
                     s.count != null -> count(s.count)
                     s.finished || s.startedAt == null -> null
@@ -175,12 +206,14 @@ fun LoadingScreen(state: FormState, onLeave: () -> Unit) {
                     LoadRow.CHANNELS -> R.string.pl_channels
                     LoadRow.MOVIES -> R.string.pl_movies
                     LoadRow.SERIES -> R.string.pl_series
-                    LoadRow.POPULAR -> R.string.pl_popular
                 }), value, running = s.startedAt != null && !s.finished, done = s.finished)
             }
-            if (state.guide && !finding) LoadLine(stringResource(R.string.pl_guide), stringResource(R.string.pl_background), running = false, done = false)
+            if (state.guide && !finding && !state.discoveringCategories) LoadLine(stringResource(R.string.pl_guide),
+                stringResource(if (state.job == FormJob.ADD) R.string.setup_guide_wait else R.string.pl_background), running = false, done = false)
         }
-        PillButton(stringResource(when { finding -> R.string.set_b_skip; state.job == FormJob.EDIT -> R.string.pl_continue_background; else -> R.string.set_b_cancel }), Modifier.focusRequester(first), leave)
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            PillButton(stringResource(when { finding -> R.string.set_b_skip; state.job == FormJob.EDIT -> R.string.pl_continue_background; else -> R.string.set_b_cancel }), Modifier.focusRequester(first), leave)
+        }
     }
 }
 
@@ -205,6 +238,14 @@ private fun count(n: Int): String = String.format(LocalConfiguration.current.loc
 
 /** One line on each theme for first run's theme page. */
 private fun themeDescRes(t: org.imdtv.iptvtv.data.settings.ThemeId) = when (t) {
+    org.imdtv.iptvtv.data.settings.ThemeId.VALHALLA_GOLD -> R.string.theme_valhalla_gold_desc
+    org.imdtv.iptvtv.data.settings.ThemeId.NORDIC_FROST -> R.string.theme_nordic_frost_desc
+    org.imdtv.iptvtv.data.settings.ThemeId.RAGNAROK -> R.string.theme_ragnarok_desc
+    org.imdtv.iptvtv.data.settings.ThemeId.BIFROST -> R.string.theme_bifrost_desc
+    org.imdtv.iptvtv.data.settings.ThemeId.ODINS_SHADOW -> R.string.theme_odins_shadow_desc
+    org.imdtv.iptvtv.data.settings.ThemeId.DANISH_HERITAGE -> R.string.theme_danish_heritage_desc
+    org.imdtv.iptvtv.data.settings.ThemeId.VALHALLA_NORDIC -> R.string.theme_valhalla_nordic_desc
+    org.imdtv.iptvtv.data.settings.ThemeId.VALHALLA_SIGNATURE -> R.string.theme_valhalla_signature_desc
     org.imdtv.iptvtv.data.settings.ThemeId.CELESTIAL_GLASS -> R.string.pl_theme_desc_celestial_glass
     org.imdtv.iptvtv.data.settings.ThemeId.CELESTIAL_Q -> R.string.pl_theme_desc_celestial_q
     org.imdtv.iptvtv.data.settings.ThemeId.CELESTIAL_PLUS -> R.string.pl_theme_desc_celestial_plus
@@ -216,7 +257,7 @@ private fun themeDescRes(t: org.imdtv.iptvtv.data.settings.ThemeId) = when (t) {
     org.imdtv.iptvtv.data.settings.ThemeId.GAMESTATION -> R.string.pl_theme_desc_gamestation
 }
 
-/** First run, after the playlist loads and before favourites: every theme with its picture and a line on it. OK picks it; Back keeps [current]. */
+/** First run, after the playlist loads and before the summary: every theme with its picture and a line on it. OK picks it; Back keeps [current]. */
 @Composable
 fun ThemePickScreen(current: org.imdtv.iptvtv.data.settings.ThemeId, onPick: (org.imdtv.iptvtv.data.settings.ThemeId) -> Unit, onDone: () -> Unit) {
     val c = LocalTheme.current.colors
@@ -226,7 +267,7 @@ fun ThemePickScreen(current: org.imdtv.iptvtv.data.settings.ThemeId, onPick: (or
     Column(Modifier.fillMaxSize().padding(vertical = 24.dp)) {
         Column(Modifier.padding(horizontal = 48.dp).heightIn(min = 64.dp)) { Heading(stringResource(R.string.pl_theme_title), stringResource(R.string.pl_theme_expl)) }
         LazyColumn(Modifier.weight(1f).padding(top = 10.dp), contentPadding = PaddingValues(start = 48.dp, end = 48.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(org.imdtv.iptvtv.data.settings.ThemeId.entries, key = { it.name }) { t ->
+            items(org.imdtv.iptvtv.data.settings.ThemeId.selectable, key = { it.name }) { t ->
                 val on = t == current
                 val shape = RoundedCornerShape(12.dp)
                 FocusBox(onClick = { onPick(t); onDone() }, modifier = if (on) Modifier.focusRequester(first) else Modifier) { f ->
@@ -246,96 +287,6 @@ fun ThemePickScreen(current: org.imdtv.iptvtv.data.settings.ThemeId, onPick: (or
     }
 }
 
-/** Well-known channels of the new playlist, by country and category; [onDone] gets the chosen channels. Back goes to Continue, then on. */
-@OptIn(ExperimentalComposeUiApi::class)
-@Composable
-fun FavouritesScreen(state: FormState, onDone: (List<Long>) -> Unit) {
-    val countries = state.popular ?: return
-    val c = LocalTheme.current.colors
-    var country by remember { mutableStateOf(countries.first()) }
-    val picked = remember { mutableStateListOf<Long>() }
-    val firstCard = remember { FocusRequester() }
-    val next = remember { FocusRequester() }
-    val chips = rememberLazyListState()
-    val chosenChip = remember { FocusRequester() }
-    var onNext by remember { mutableStateOf(false) }
-    // In the order shown, whichever order they were picked in.
-    fun chosen() = countries.flatMap { it.picks }.map { it.channelId }.filter { it in picked }
-    // The lazy rows take a few frames to appear; until then requestFocus throws.
-    LaunchedEffect(Unit) { for (i in 0 until 10) { withFrameNanos { }; if (runCatching { firstCard.requestFocus() }.isSuccess) break } }
-    BackHandler { if (onNext) onDone(chosen()) else runCatching { next.requestFocus() } }
-    val locale = LocalConfiguration.current.locales[0]
-    Column(Modifier.fillMaxSize().padding(vertical = 24.dp)) {
-        // As tall as the logo at any text size: the chips below run to the edge.
-        Column(Modifier.padding(horizontal = 48.dp).heightIn(min = 64.dp)) { Heading(stringResource(R.string.pl_fav_title), stringResource(R.string.pl_fav_expl)) }
-        // Up from the cards lands on the chosen country (not the nearest one); scrolled out of the lazy row it can't be focused.
-        if (countries.size > 1) LazyRow(Modifier.padding(top = 12.dp).focusProperties {
-            enter = { if (chips.layoutInfo.visibleItemsInfo.any { it.key == country.country }) chosenChip else FocusRequester.Default }
-        }.focusGroup(), state = chips, contentPadding = PaddingValues(horizontal = 48.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(countries, key = { it.country }) { p ->
-                val on = p.country == country.country
-                FocusBox(onClick = { country = p }, modifier = if (on) Modifier.focusRequester(chosenChip) else Modifier) { f ->
-                    Text(Locale("", p.country).getDisplayCountry(locale) + "  " + p.picks.size, fontSize = 14.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Normal,
-                        color = if (f) Color.Black else if (on) Color.White else c.muted,
-                        modifier = Modifier.clip(RoundedCornerShape(16.dp)).background(if (f) Color.White else if (on) c.vodCard else Color(0x14FFFFFF))
-                            .border(1.5.dp, if (on) c.accent else Color.Transparent, RoundedCornerShape(16.dp)).padding(horizontal = 14.dp, vertical = 6.dp))
-                }
-            }
-        }
-        key(country.country) {
-            val rows = remember { country.picks.groupBy { it.kind }.toSortedMap().toList() }
-            LazyColumn(Modifier.weight(1f).padding(top = 10.dp), contentPadding = PaddingValues(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(rows, key = { it.first }) { (kind, picks) ->
-                    Text(stringResource(kind.label), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color.White, modifier = Modifier.padding(start = 48.dp, bottom = 6.dp))
-                    LazyRow(contentPadding = PaddingValues(horizontal = 48.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        items(picks, key = { it.channelId }) { p ->
-                            PopularCard(p, p.channelId in picked, if (p === country.picks.first()) Modifier.focusRequester(firstCard) else Modifier) {
-                                if (!picked.remove(p.channelId)) picked.add(p.channelId)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        // Down from any card lands on Continue, never on Skip.
-        Row(Modifier.focusProperties { enter = { next } }.focusGroup().padding(start = 48.dp, top = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            PillButton(stringResource(R.string.pl_continue), Modifier.focusRequester(next).onFocusChanged { onNext = it.isFocused }) { onDone(chosen()) }
-            PillButton(stringResource(R.string.set_b_skip)) { onDone(emptyList()) }
-            Text(stringResource(R.string.pl_selected, picked.size), fontSize = 14.sp, color = c.muted)
-        }
-    }
-}
-
-/** The open-source logo whatever the Channel logos setting says; the name while it loads or when it can't. */
-@Composable
-private fun PopularCard(p: PopularPick, on: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    val c = LocalTheme.current.colors
-    val shape = RoundedCornerShape(10.dp)
-    FocusBox(onClick = onClick, modifier = modifier) { f ->
-        Column(Modifier.width(128.dp)) {
-            Box(Modifier.fillMaxWidth().height(70.dp).clip(shape).background(c.vodCard).background(if (f) Color(0x33FFFFFF) else Color.Transparent)
-                .border(if (f) 3.dp else 1.5.dp, if (f) c.focus else if (on) c.accent else Color.Transparent, shape), contentAlignment = Alignment.Center) {
-                val name = @Composable { Text(p.name, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color.White, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(8.dp)) }
-                if (p.logo == null) name()
-                else SubcomposeAsyncImage(TV_LOGOS_RAW + p.logo, null, Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 12.dp), contentScale = ContentScale.Fit, loading = { name() }, error = { name() })
-                if (on) Text("✓", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.Black,
-                    modifier = Modifier.align(Alignment.TopStart).padding(6.dp).clip(RoundedCornerShape(9.dp)).background(c.accent).padding(horizontal = 5.dp))
-            }
-            Text(p.name, fontSize = 12.sp, color = if (f) Color.White else c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 3.dp))
-        }
-    }
-}
-
-private val PopularKind.label get() = when (this) {
-    PopularKind.ENTERTAINMENT -> R.string.pl_kind_entertainment
-    PopularKind.SPORTS -> R.string.sports_sports_title
-    PopularKind.NEWS -> R.string.pl_kind_news
-    PopularKind.KIDS -> R.string.pl_kind_kids
-    PopularKind.MOVIES -> R.string.live_tab_movies
-    PopularKind.DOCUMENTARIES -> R.string.pl_kind_documentaries
-    PopularKind.MUSIC -> R.string.pl_kind_music
-}
-
 /** What was loaded, then on to watching (or back to Settings after an edit). */
 @Composable
 fun PlaylistDoneScreen(state: FormState, onFinish: () -> Unit, onBack: (() -> Unit)?) {
@@ -351,7 +302,7 @@ fun PlaylistDoneScreen(state: FormState, onFinish: () -> Unit, onBack: (() -> Un
             FormJob.ADD -> R.string.pl_done_title; FormJob.EDIT -> R.string.pl_updated_title; FormJob.RESTORE -> R.string.pl_restored_title; FormJob.FOLLOW -> R.string.pl_following_title
         }), if (state.job == FormJob.ADD || state.job == FormJob.EDIT) state.name else "")
         Row(Modifier.padding(vertical = 28.dp), horizontalArrangement = Arrangement.spacedBy(48.dp)) {
-            listOf(R.string.set_a_page_channels to r.channels, R.string.live_tab_movies to r.movies, R.string.live_tab_series to r.series, R.string.set_a_favourites to state.favourites)
+            listOf(R.string.set_a_page_channels to r.channels, R.string.live_tab_movies to r.movies, R.string.live_tab_series to r.series)
                 .filter { it.second > 0 }.forEach { (label, n) ->
                     Column {
                         Text(count(n), fontSize = 30.sp, fontWeight = FontWeight.Bold, color = Color.White)

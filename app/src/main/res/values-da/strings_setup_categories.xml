@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="setup_categories_title">Tilpas din playliste</string>
+    <string name="setup_categories_expl">Vælg synlige kategorier og rækkefølge separat for TV, film og serier.</string>
+    <string name="setup_save_continue">Gem og fortsæt</string>
+    <string name="setup_live">TV</string>
+    <string name="setup_movies">Film</string>
+    <string name="setup_series">Serier</string>
+    <string name="setup_all_countries">Alle lande</string>
+    <string name="setup_back_countries">Lande</string>
+    <string name="setup_show_all">Vis alle</string>
+    <string name="setup_hide_all">Skjul alle</string>
+    <string name="setup_sort_mode">Sortér kategorier</string>
+    <string name="setup_visibility_mode">Synlighed</string>
+    <string name="setup_select_filtered">Vælg viste</string>
+    <string name="setup_move_top">Flyt øverst</string>
+    <string name="setup_move_up">Op</string>
+    <string name="setup_move_down">Ned</string>
+    <string name="setup_move_bottom">Nederst</string>
+    <string name="setup_az">A–Å</string>
+    <string name="setup_sort_hint">OK: markér · Venstre: Flyt øverst · Valgt: %1$d</string>
+    <string name="setup_visibility_hint">Vises: %1$d af %2$d kategorier i filteret. Tryk på en række for at vise eller skjule.</string>
+    <string name="setup_no_categories">Ingen kategorier i dette filter</string>
+    <string name="setup_hidden">Skjult</string>
+    <string name="setup_visible">Vises</string>
+    <string name="pointer_back">Tilbage</string>
+    <string name="setup_country_top">Flyt land øverst</string>
+    <string name="setup_auto_sort_notice">Automatisk TV-sortering går foran din rækkefølge. Deaktivering gælder alle playlister.</string>
+    <string name="setup_use_manual">Brug gemt rækkefølge</string>
+    <string name="setup_discover_title">Henter lande og kategorier</string>
+    <string name="setup_discover_expl">Vælg dit indhold, inden det store katalog, TV-guiden og metadata indlæses.</string>
+    <string name="setup_loading_selected_expl">TV-guide og metadata venter, indtil dine valg er gemt og playlisten er klar.</string>
+    <string name="setup_guide_wait">Efter kategoriopsætning</string>
+    <string name="setup_show_hidden_countries">Vis fravalgte lande</string>
+    <string name="setup_show_hidden_countries_expl">Vis lande og sprog, som du tidligere har skjult, så du kan tilvælge dem igen.</string>
+    <string name="setup_hide_excluded_countries">Skjul fravalgte lande</string>
+</resources>

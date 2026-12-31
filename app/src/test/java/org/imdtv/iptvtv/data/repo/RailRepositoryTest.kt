@@ -171,4 +171,18 @@ class RailRepositoryTest {
         assertEquals("genre:SPORTS", item.entry.key); assertEquals(2, item.count)
         assertEquals(setOf(a.id, b.id), repo.channels(p, item.entry).first().map { it.id }.toSet())
     }
+
+    @Test fun batchedGenreChannelsPreserveCategoryAndManualChannelOrder() = runTest {
+        val p = db.insertTestProvider()
+        val c1 = cat(p, "First", 0)
+        val c2 = cat(p, "Second", 1)
+        val a = ch(p, c1, "a")
+        val b = ch(p, c1, "b")
+        ch(p, c1, "hidden", hidden = true)
+        ch(p, c2, "c")
+        db.channelDao().setSortOrder(a.id, 2)
+        db.channelDao().setSortOrder(b.id, 1)
+        val entry = RailEntry.Genres(Genre.entries.first(), listOf(c2, c1))
+        assertEquals(listOf("c", "b", "a"), repo.channels(p, entry).first().map { it.remoteId })
+    }
 }

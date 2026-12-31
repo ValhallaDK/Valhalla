@@ -49,6 +49,9 @@ data class RailItem(val entry: RailEntry, val count: Int)
 class RailRepository(private val db: AppDatabase, /** #190 Favourites per playlist. */ private val ownFavourites: Flow<Boolean> = kotlinx.coroutines.flow.flowOf(false)) {
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     private fun favourites(providerId: Long) = ownFavourites.flatMapLatest { db.channelDao().observeFavourites(providerId, it) }
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+    private fun favouriteCount(providerId: Long) = ownFavourites.distinctUntilChanged()
+        .flatMapLatest { db.channelDao().observeFavouriteCount(providerId, it) }.distinctUntilChanged()
     /**
      * Top user categories, Favourites, Recently watched, Catch-up, normal user categories, visible provider categories, bottom
      * user categories (each set in sortOrder, then name); empty entries are left out.
@@ -59,19 +62,19 @@ class RailRepository(private val db: AppDatabase, /** #190 Favourites per playli
     ) { strip, items -> items.map { i -> (i.entry as? RailEntry.Provider)?.let { RailItem(RailEntry.Provider(it.category.cleaned(strip)), i.count) } ?: i } }
 
     private fun railRaw(providerId: Long, globalGroups: Boolean): Flow<List<RailItem>> = combine(
-        combine(favourites(providerId), db.recentDao().observe(providerId), db.channelDao().observeCatchUpCount(providerId).distinctUntilChanged(), ::Triple),
+        combine(favouriteCount(providerId), db.recentDao().observeCount(providerId).distinctUntilChanged(), db.channelDao().observeCatchUpCount(providerId).distinctUntilChanged(), ::Triple),
         if (globalGroups) db.customGroupDao().observeGlobal(providerId) else db.customGroupDao().observe(providerId),
         if (globalGroups) db.customGroupDao().observeCountsAll() else db.customGroupDao().observeCounts(providerId),
-        db.categoryDao().observeVisible(providerId, Kind.LIVE),
-        db.channelDao().observeCounts(providerId),
+        db.categoryDao().observeVisible(providerId, Kind.LIVE).distinctUntilChanged(),
+        db.channelDao().observeCounts(providerId).distinctUntilChanged(),
     ) { (favs, recents, catchUp), groups, groupCounts, cats, catCounts ->
         val gn = groupCounts.associate { it.groupId to it.n }
         val cn = catCounts.associate { it.categoryId to it.n }
         buildList {
             fun groupsAt(p: GroupPlacement) = groups.filter { it.placement == p }.forEach { add(RailItem(RailEntry.Custom(it), gn[it.id] ?: 0)) }
             groupsAt(GroupPlacement.TOP)
-            add(RailItem(RailEntry.Favourites, favs.size))
-            add(RailItem(RailEntry.Recent, recents.size))
+            add(RailItem(RailEntry.Favourites, favs))
+            add(RailItem(RailEntry.Recent, recents))
             add(RailItem(RailEntry.CatchUp, catchUp))
             groupsAt(GroupPlacement.NORMAL)
             cats.forEach { add(RailItem(RailEntry.Provider(it), cn[it.id] ?: 0)) }
@@ -97,7 +100,13 @@ class RailRepository(private val db: AppDatabase, /** #190 Favourites per playli
         is RailEntry.Provider -> db.channelDao().observeByCategory(entry.category.id)
         is RailEntry.Genres -> if (entry.channelIds != null) inOrder(entry.channelIds)
             else if (entry.categoryIds.isEmpty()) kotlinx.coroutines.flow.flowOf(emptyList())
-            else combine(entry.categoryIds.map { db.channelDao().observeByCategory(it) }) { it.toList().flatten() }
+            else {
+                // One query per SQLite-safe chunk, instead of a separate Room observer per category.
+                val order = entry.categoryIds.withIndex().associate { it.value to it.index }
+                combine(entry.categoryIds.distinct().chunked(org.imdtv.iptvtv.data.db.SQL_CHUNK).map { db.channelDao().observeByCategories(it) }) { parts ->
+                    parts.asSequence().flatten().sortedBy { order[it.categoryId] }.toList()
+                }.flowOn(kotlinx.coroutines.Dispatchers.Default)
+            }
     }
 }
 

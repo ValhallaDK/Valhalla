@@ -33,6 +33,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.collect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
@@ -212,6 +216,12 @@ fun GuideGrid(
     if (merging != null) androidx.compose.ui.window.Popup(alignment = Alignment.BottomCenter) {
         org.imdtv.iptvtv.ui.InfoBar(stringResource(R.string.live_row_merge_hint, merging.ch.displayName(vm.strip.value)), Modifier.padding(bottom = 40.dp))
     }
+    // Request EPG only for the viewport and nearby rows. Block-sized changes avoid a query on every D-pad press.
+    DisposableEffect(vm, state) { onDispose { vm.setGuideViewport(null) } }
+    LaunchedEffect(vm, state.list, move != null) {
+        if (move != null) vm.setGuideViewport(null)
+        else snapshotFlow { state.list.firstVisibleItemIndex / GUIDE_CHANNEL_PAGE }.collect { page -> vm.setGuideViewport(page) }
+    }
     val programmes by vm.programmes.collectAsState()
     val now by vm.now.collectAsState()
     val windowStart by vm.windowStart.collectAsState()
@@ -257,8 +267,11 @@ fun GuideGrid(
                     val moving = move?.ch?.id == ch.id && !move.dropped || merging?.ch?.id == ch.id
                     val hasFocus by remember(ch.id) { androidx.compose.runtime.derivedStateOf { focused.value?.id == ch.id } }
                     val focusTarget by remember(i) { androidx.compose.runtime.derivedStateOf { i == state.focusIndex } }
+                    val name = remember(ch, strip) { ch.displayName(strip) }
+                    val schedule = programmes[ch.id].orEmpty()
+                    val visibleSchedule = remember(schedule, pastOnly, now) { if (pastOnly) schedule.filter { it.start < now } else schedule }
                     GuideRow(
-                        ch, (if (moving && merging == null) "↕ " else if (markPlaying && ch.id == playingId) "▶ " else "") + ch.displayName(strip), programmes[ch.id].orEmpty().let { ps -> if (pastOnly) ps.filter { it.start < now } else ps }, now, at, windowStart, style, isFocused = hasFocus && !state.railOpen && state.heldFocus == null, moving = moving, logos = logos, display = display,
+                        ch, (if (moving && merging == null) "↕ " else if (markPlaying && ch.id == playingId) "▶ " else "") + name, visibleSchedule, now, at, windowStart, style, isFocused = hasFocus && !state.railOpen && state.heldFocus == null, moving = moving, logos = logos, display = display,
                         marked = { p -> (ch.id to p.start) in marks || ch.id in recordingOnChannel && p.start <= now && now < p.stop },
                         modifier = (if (focusTarget) Modifier.focusRequester(state.rowFocus) else Modifier)
                             .onPreviewKeyEvent { e ->
@@ -428,21 +441,23 @@ private fun GuideRow(
     /** Touch (#29): a tap on the programmes, with the time under the finger. */
     onTapAt: ((Long) -> Unit)? = null,
 ) {
-    val colors = LocalTheme.current.colors
+    val theme = LocalTheme.current
+    val colors = theme.colors
+    val glow = if (theme.id.isPremium) colors.accent else Color(0xFFA0BEFF)
     Row(Modifier.height(style.rowHeight).then(if (style.rowDividers) Modifier.drawBehind {
         drawRect(Color(0x40FFFFFF), Offset(0f, size.height - 1.dp.toPx()), Size(size.width, 1.dp.toPx()))
     } else Modifier)) {
         FocusBox(onClick = onClick, onFocused = onFocused, modifier = modifier.width(style.channelCol - if (style.sky) 0.dp else 5.dp).fillMaxHeight()) { focusedBox ->
             val f = focusedBox && !moving
             // No logo for this channel: the name, as with the setting off.
-            val logo = logos?.takeIf { org.imdtv.iptvtv.data.logos.shownLogos(ch, it).isNotEmpty() }
+            val logo = remember(ch, logos) { logos?.takeIf { org.imdtv.iptvtv.data.logos.shownLogos(ch, it).isNotEmpty() } }
             // A logo keeps the dark cell and gets a focus-coloured border: white logos vanished on the light fill (#23).
             val fill = f && logo == null && !style.sky
             Row(
                 Modifier.fillMaxSize()
                     // A bordered logo row stays its size: grown, its border's left edge was clipped by the column.
                     .graphicsLayer { val s = if (fill && !style.boxed) 1.03f else 1f; scaleX = s; scaleY = s }
-                    .then(if (fill && !style.boxed) Modifier.shadow(14.dp, RoundedCornerShape(5.dp), ambientColor = Color(0xFFA0BEFF), spotColor = Color(0xFFA0BEFF)) else Modifier)
+                    .then(if (fill && !style.boxed) Modifier.shadow(14.dp, RoundedCornerShape(5.dp), ambientColor = glow, spotColor = glow) else Modifier)
                     .background(if (moving) Color(0xFFE5A00D) else if (fill) colors.focus else colors.cell, if (style.boxed) BOX else PILL)
                     .then(if (f && style.sky) Modifier.background(Color(0x40FFFFFF)) else if (f && !fill) Modifier.border(1.5.dp, colors.focus, if (style.boxed) BOX else PILL) else Modifier)
                     .padding(horizontal = 11.dp),
@@ -517,7 +532,7 @@ private fun GuideRow(
                     // Flat cells: rounded with a small gap (Glass, Liquid) or touching (Xcube).
                     focusedNow -> Modifier.width(style.dpPerMin * span.lengthMin - if (style.roundedCells) 2.dp else 0.dp)
                         .background(style.focusedProgramme, if (style.roundedCells) CELL else RectangleShape)
-                        .border(1.dp, FOCUS_BORDER, if (style.roundedCells) CELL else RectangleShape)
+                        .border(1.dp, if (theme.id.isPremium) colors.accent else FOCUS_BORDER, if (style.roundedCells) CELL else RectangleShape)
                     // Glass/Liquid: the theme's cell colour plus a faint edge, so boxes stay distinct on the lighter right of the background.
                     style.roundedCells -> Modifier.width(style.dpPerMin * span.lengthMin - 2.dp)
                         .background(colors.cellDim.copy(alpha = if (past) .19f else .35f), CELL)

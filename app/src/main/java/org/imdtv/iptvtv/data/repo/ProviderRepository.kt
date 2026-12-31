@@ -2,6 +2,7 @@ package org.imdtv.iptvtv.data.repo
 
 import org.imdtv.iptvtv.data.model.Kind
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.async
 import kotlinx.coroutines.sync.withLock
@@ -19,9 +20,11 @@ import android.util.Log
 import androidx.room.withTransaction
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.update
 import org.imdtv.iptvtv.data.db.AppDatabase
 import org.imdtv.iptvtv.data.db.EpgSourceEntity
 import org.imdtv.iptvtv.data.db.NameRuleEntity
@@ -50,14 +53,18 @@ class ProviderRepository(
      * A media server is active only when there is no IPTV playlist: 0.7.0's Movies rail switched to Plex, which emptied
      * Live TV and moved the open-source guide sync onto it; this also repairs boxes left that way.
      */
-    val activeProviderId: Flow<Long?> = prefs.data.map { it[activeKey] }.distinctUntilChanged().map { id ->
-        val ids = db.providerDao().liveIds().ifEmpty { db.providerDao().ids() }
-        id?.takeIf { it in ids } ?: ids.firstOrNull()
-    }
+    val activeProviderId: Flow<Long?> = combine(
+        prefs.data.map { it[activeKey] }.distinctUntilChanged(),
+        db.providerDao().observeAll().map { rows ->
+            val ready = rows.filter { !it.setupPending }
+            ready.filter { !it.type.mediaServer }.ifEmpty { ready }.map { it.id }
+        }.distinctUntilChanged()
+    ) { id, ids -> id?.takeIf { it in ids } ?: ids.firstOrNull() }.distinctUntilChanged()
 
     /** [active], then the other playlists switched on with [k] loaded, by name: what All and Search cover. */
     suspend fun inUse(active: Long, k: Kind): List<Long> =
-        listOf(active) + db.providerDao().all().inPlaylistOrder(playlistOrder()).filter { it.id != active && it.enabled && it.loads(k) }.map { it.id }
+        db.providerDao().all().filter { !it.setupPending && (it.id == active || it.enabled && it.loads(k)) }
+            .inPlaylistOrder(playlistOrder()).sortedBy { it.id != active }.map { it.id }
 
     private val resumeChecked = java.util.concurrent.ConcurrentHashMap<Long, Long>()
 
@@ -108,11 +115,19 @@ class ProviderRepository(
     val removing = kotlinx.coroutines.flow.MutableStateFlow<Set<Long>>(emptySet())
 
     suspend fun remove(id: Long) = withContext(Dispatchers.Default) {
-        if (id in removing.value) return@withContext
-        removing.value = removing.value + id
-        // #196: a running sync could hold the lock for 10 min, be stopped by Android and start again: cancel it instead of waiting.
-        syncJobs[id]?.cancel()
-        try { lockFor(id).withLock { removeNow(id) } } finally { removing.value = removing.value - id } // after a running sync, not into it
+        // Mark removal and find the registered job atomically: a sync cannot slip into the gap.
+        val running = synchronized(syncGate) {
+            if (id in removing.value) return@withContext
+            removing.value = removing.value + id
+            syncJobs[id]
+        }
+        // #196: a running sync could hold the lock indefinitely: cancel it before waiting for the lock.
+        try {
+            running?.cancel()
+            lockFor(id).withLock { removeNow(id) }
+        } finally {
+            synchronized(syncGate) { removing.value = removing.value - id }
+        }
     }
 
     private suspend fun removeNow(id: Long) {
@@ -139,7 +154,7 @@ class ProviderRepository(
     suspend fun update(p: ProviderEntity) = db.withTransaction {
         val old = db.providerDao().get(p.id) ?: return@withTransaction
         db.providerDao().update(p)
-        if (p.epgOverrideUrls.isNotEmpty()) return@withTransaction
+        if (p.type != org.imdtv.iptvtv.data.db.ProviderType.XTREAM && p.epgOverrideUrls.isNotEmpty()) return@withTransaction
         val moved = sourceFor(old).epgUrls().zip(sourceFor(p).epgUrls()).toMap()
         db.epgDao().sources(p.id).forEach { s -> moved[s.url]?.takeIf { it != s.url }?.let { db.epgDao().setUrl(s.id, it) } }
     }
@@ -164,6 +179,25 @@ class ProviderRepository(
     /** [s] percent-encoded as a URL path segment, the way the saved links were built. */
     private fun segment(s: String) = "http://x/".toHttpUrl().newBuilder().addPathSegment(s).build().encodedPath.removePrefix("/")
 
+    /** Null leaves non-Xtream playlists on their normal source selection policy.
+     * Resolve against the provider URL, never a lookalike xmltv.php from another account.
+     * Existing source settings stay intact. Detach stale links before waiting for the network.
+     */
+    suspend fun xtreamGuide(providerId: Long): EpgSourceEntity? = db.withTransaction {
+        val p = db.providerDao().get(providerId) ?: return@withTransaction null
+        if (p.type != org.imdtv.iptvtv.data.db.ProviderType.XTREAM) return@withTransaction null
+        val url = ownEpgUrls(p).single()
+        val dao = db.epgDao()
+        val panel = dao.sources(providerId).firstOrNull {
+            it.url == url && it.origin != org.imdtv.iptvtv.data.db.ORIGIN_EPGSHARE
+        } ?: EpgSourceEntity(providerId = providerId, url = url, priority = 0).let {
+            it.copy(id = dao.insertSource(it))
+        }
+        dao.unlinkOtherGuides(providerId, panel.id)
+        dao.clearSupplementalGuides(providerId)
+        panel
+    }
+
     suspend fun addEpgSource(providerId: Long, url: String, name: String?) {
         val priority = (db.epgDao().sources(providerId).maxOfOrNull { it.priority } ?: -1) + 1
         db.epgDao().insertSource(EpgSourceEntity(providerId = providerId, url = url, priority = priority, name = name))
@@ -187,7 +221,7 @@ class ProviderRepository(
 
     /** Inserts the provider with its EPG sources and default name rules; becomes active if none is. */
     suspend fun add(p: ProviderEntity): Long {
-        val epgUrls = p.epgOverrideUrls.ifEmpty { sourceFor(p).epgUrls() }
+        val epgUrls = if (p.type == org.imdtv.iptvtv.data.db.ProviderType.XTREAM) ownEpgUrls(p) else p.epgOverrideUrls.ifEmpty { sourceFor(p).epgUrls() }
         val id = db.withTransaction {
             val id = db.providerDao().insert(p.copy(id = 0))
             epgUrls.forEachIndexed { i, url ->
@@ -202,10 +236,24 @@ class ProviderRepository(
         return id
     }
 
-    suspend fun syncIfStale(providerId: Long, maxAge: Duration = 24.hours): SyncResult? {
-        val p = db.providerDao().get(providerId) ?: return null
+    /** Only Xtream guarantees separate category endpoints without reading the full item catalogue. */
+    suspend fun discoverSetupCategories(providerId: Long): Boolean = withContext(Dispatchers.IO) {
+        val p = db.providerDao().get(providerId) ?: return@withContext false
+        if (p.type != org.imdtv.iptvtv.data.db.ProviderType.XTREAM) return@withContext false
+        sync.discoverSetupCategories(providerId, sourceFor(p), p::loads)
+    }
+
+    suspend fun finishSetup(providerId: Long) {
+        db.providerDao().setSetupPhase(providerId, org.imdtv.iptvtv.data.db.SETUP_CONFIGURED)
+        runAfterSync(providerId)
+    }
+
+    suspend fun syncIfStale(providerId: Long, maxAge: Duration = 24.hours): SyncResult? = HeavyDataWork.withLock {
+        // Check freshness after waiting, not before: the launch/periodic/manual job ahead of us may have just synced it.
+        val p = db.providerDao().get(providerId) ?: return@withLock null
+        if (p.setupPending) return@withLock null
         val last = p.lastSync
-        return if (last == null || now() - last >= maxAge.inWholeMilliseconds) syncNow(providerId) else null
+        if (last == null || now() - last >= maxAge.inWholeMilliseconds) syncNowLocked(providerId) else null
     }
 
     /** Switches loading [kind] off for [providerId] and removes what it had, at once (a full sync would fetch the rest first). */
@@ -223,28 +271,41 @@ class ProviderRepository(
     private fun lockFor(providerId: Long) = locks.getOrPut(providerId) { kotlinx.coroutines.sync.Mutex() }
     /** The running sync per playlist, so deleting it can cancel it (#196). */
     private val syncJobs = java.util.concurrent.ConcurrentHashMap<Long, kotlinx.coroutines.Job>()
+    /** Serializes sync registration with the removal marker. Never held across suspending work. */
+    private val syncGate = Any()
 
     /** Per playlist, the kind a running sync is on (kinds sync in [Kind] order); absent when none runs. */
     val syncing = kotlinx.coroutines.flow.MutableStateFlow<Map<Long, org.imdtv.iptvtv.data.model.Kind>>(emptyMap())
 
     // Off the caller's thread: Settings calls from Main, and mapping/diffing 185k movies there froze the app (ANR).
-    suspend fun syncNow(providerId: Long, onStage: (SyncStage) -> Unit = {}, onProgress: (String) -> Unit = {}): SyncResult = withContext(Dispatchers.Default) {
-        val p = db.providerDao().get(providerId) ?: throw NoSuchElementException("No provider $providerId")
-        val result = lockFor(providerId).withLock { try { kotlinx.coroutines.coroutineScope {
-            // Each kind reads the switch as saved now: it may change while the sync runs.
-            // A day's overlap: the TV's and the server's clocks may differ.
-            val job = async { sync.sync(providerId, sourceFor(p), { k -> db.providerDao().get(providerId)?.loads(k) ?: false }, onProgress, { k ->
-                syncing.value = syncing.value + (providerId to k)
-            }, since = p.lastSync?.minus(24 * 3600_000L), onStage = onStage) }
-            syncJobs[providerId] = job
-            job.await() // cancelled by remove(): throws CancellationException, so nothing below runs for a deleted playlist
-        } } finally {
-            syncJobs.remove(providerId)
-            syncing.value = syncing.value - providerId
-        } }
+    suspend fun syncNow(providerId: Long, onStage: (SyncStage) -> Unit = {}, onProgress: (String) -> Unit = {}): SyncResult =
+        HeavyDataWork.withLock { syncNowLocked(providerId, onStage, onProgress) }
+
+    private suspend fun syncNowLocked(providerId: Long, onStage: (SyncStage) -> Unit = {}, onProgress: (String) -> Unit = {}): SyncResult = withContext(Dispatchers.Default) {
+        val result = lockFor(providerId).withLock {
+            // Read only after taking the lock: a queued sync must not reuse a provider that was deleted while it waited.
+            val p = db.providerDao().get(providerId) ?: throw NoSuchElementException("No provider $providerId")
+            try { kotlinx.coroutines.coroutineScope {
+                // Register before the child can call the source or signal that it has started.
+                // The gate also rejects a removal that began between the provider read and registration.
+                val job = async(start = CoroutineStart.LAZY) { sync.sync(providerId, sourceFor(p), { k -> db.providerDao().get(providerId)?.loads(k) ?: false }, onProgress, { k ->
+                    syncing.update { it + (providerId to k) }
+                }, since = p.lastSync?.minus(24 * 3600_000L), onStage = onStage) }
+                synchronized(syncGate) {
+                    if (providerId in removing.value) job.cancel(CancellationException("Provider $providerId is being removed"))
+                    else syncJobs[providerId] = job
+                }
+                job.await() // starts the lazy child, or throws if removal already cancelled it
+            } } finally {
+                synchronized(syncGate) { syncJobs.remove(providerId) }
+                syncing.update { it - providerId }
+            }
+        }
         db.providerDao().setLastSync(providerId, now())
-        importResume(providerId, minGapMs = 0)
-        runAfterSync(providerId)
+        if (db.providerDao().get(providerId)?.setupPending == false) {
+            importResume(providerId, minGapMs = 0)
+            runAfterSync(providerId)
+        }
         result
     }
 

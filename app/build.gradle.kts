@@ -1,5 +1,8 @@
 import java.io.File
 import java.util.Properties
+import org.gradle.api.tasks.Sync
+import org.gradle.api.tasks.testing.Test
+import org.gradle.api.tasks.testing.logging.TestExceptionFormat
 
 plugins {
     alias(libs.plugins.android.application)
@@ -16,12 +19,13 @@ android {
     packaging { resources.excludes += "META-INF/versions/9/OSGI-INF/MANIFEST.MF" }
 
     defaultConfig {
-        applicationId = "org.imdtv.iptvtv"
+        // Keep the upstream Kotlin namespace so future changes are easy to merge.
+        applicationId = "dk.valhallatv.app"
         // 25: Fire Stick 4K 1st gen (Fire OS 6 = Android 7.1) said "problem parsing the package" at 26 (#30).
         minSdk = 25
         targetSdk = 35
-        versionCode = 28
-        versionName = "1.3.1"
+        versionCode = 30
+        versionName = "1.3.3"
     }
 
     // Release key, kept outside the repo: ~/.config/iptv-tv/keystore.properties (storeFile, storePassword, keyAlias,
@@ -76,6 +80,38 @@ android {
     sourceSets {
         // Robolectric only sees merged app assets, not test assets; debug-only so release ships without them.
         getByName("debug").assets.srcDir("$projectDir/schemas")
+    }
+}
+
+// Robolectric 4.14 uses preinstrumented i7 jars. Keep these coordinates in sync with its DefaultSdkProvider
+// and the API levels exercised by our tests (25, 28, 30, 34 and the target SDK 35).
+// Resolve them through Gradle/Maven Central before starting tests, rather than Robolectric's separate runtime
+// downloader. Separate configurations prevent Gradle selecting only one version of android-all-instrumented.
+val robolectricSdkJars = listOf(
+    "7.1.0_r7-robolectric-r1-i7",  // API 25
+    "9-robolectric-4913185-2-i7",  // API 28
+    "11-robolectric-6757853-i7",   // API 30
+    "14-robolectric-10818077-i7",  // API 34
+    "15-robolectric-12650502-i7",  // API 35
+).map { version ->
+    configurations.detachedConfiguration(dependencies.create("org.robolectric:android-all-instrumented:$version")).apply {
+        isTransitive = false
+    }
+}
+val robolectricSdkDir = layout.buildDirectory.dir("robolectric-sdks")
+val prepareRobolectricSdkJars = tasks.register<Sync>("prepareRobolectricSdkJars") {
+    group = "verification"
+    description = "Resolves the Android framework jars needed by the complete Robolectric test suite"
+    from(robolectricSdkJars)
+    into(robolectricSdkDir)
+}
+tasks.withType<Test>().configureEach {
+    dependsOn(prepareRobolectricSdkJars)
+    // Robolectric resolves jars from this directory without network requests during test execution.
+    systemProperty("robolectric.dependency.dir", robolectricSdkDir.get().asFile.absolutePath)
+    testLogging {
+        events("failed")
+        exceptionFormat = TestExceptionFormat.FULL
     }
 }
 

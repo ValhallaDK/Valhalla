@@ -199,7 +199,11 @@ fun SettingsScreen(vm: SettingsViewModel, onAddPlaylist: () -> Unit, onEditPlayl
     BackHandler(enabled = inRows) { runCatching { groupFocus.requestFocus() } }
 
     // A colour picked for Celestial Glass or TV Friend shows here too (users, 22 Dec: Settings kept the default blue); the default keeps its own look.
-    val picked = LocalTheme.current.id in setOf(org.imdtv.iptvtv.data.settings.ThemeId.CELESTIAL_GLASS, org.imdtv.iptvtv.data.settings.ThemeId.TV_FRIEND) &&
+    val theme = LocalTheme.current
+    val premium = theme.id.isPremium
+    val focusFill = if (premium) theme.colors.focus else Color.White
+    val focusText = if (premium) theme.colors.onFocus else Color.Black
+    val picked = theme.id in setOf(org.imdtv.iptvtv.data.settings.ThemeId.CELESTIAL_GLASS, org.imdtv.iptvtv.data.settings.ThemeId.TV_FRIEND) &&
         vm.settings.collectAsState().value.themeColour != org.imdtv.iptvtv.data.settings.ThemeColour.DEFAULT
     Box(Modifier.fillMaxSize().then(if (picked) Modifier.background(androidx.compose.ui.graphics.Brush.linearGradient(LocalTheme.current.colors.bg))
         else Modifier.themeBackground(LocalTheme.current.colors.vodBg))) {
@@ -210,21 +214,21 @@ fun SettingsScreen(vm: SettingsViewModel, onAddPlaylist: () -> Unit, onEditPlayl
             Text(stringResource(R.string.set_b_settings), fontSize = 26.sp, fontWeight = FontWeight.SemiBold, color = Color.White,
                 modifier = Modifier.width(292.dp).padding(start = if (glassy) 12.dp else 0.dp))
             Text(stringResource(group.labelRes), fontSize = 20.sp, color = Color.White, modifier = Modifier.weight(1f).padding(start = if (glassy) 16.dp else 0.dp))
-            AppLogo(Modifier.height(26.dp))
+            org.imdtv.iptvtv.ui.ValhallaBrandLockup(logoHeight = 30.dp)
         }
         Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(32.dp)) {
             // Scrolls: Xcube's short frame clipped the last group (About).
             Column(Modifier.width(260.dp).glass().padding(if (LocalGlassBackdrop.current != null) 12.dp else 0.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                settingsGroups(s.theme.hasHome).forEach { g ->
+                settingsGroups(s.theme.hasHome || s.theme == org.imdtv.iptvtv.data.settings.ThemeId.CELESTIAL_Q).forEach { g ->
                     FocusBox(
                         onClick = { runCatching { rowsFocus.requestFocus() } },
                         modifier = if (g == group) Modifier.focusRequester(groupFocus) else Modifier,
                         onFocused = { if (g != group) { page = null; playlist = null; sourcesOpen = false; mediaOpen = false; playlistsOpen = false; syncOpen = false; backupOpen = false; server = null }; group = g },
                     ) { f ->
                         Text(
-                            stringResource(g.labelRes), fontSize = 15.sp, color = if (f && !parked) Color.Black else if (g == group) Color.White else LocalTheme.current.colors.muted,
+                            stringResource(g.labelRes), fontSize = 15.sp, color = if (f && !parked) focusText else if (g == group) Color.White else theme.colors.muted,
                             modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
-                                .background(if (f && !parked) Color.White else if (g == group) Color(0x1FFFFFFF) else Color.Transparent)
+                                .background(if (f && !parked) focusFill else if (g == group) Color(0x1FFFFFFF) else Color.Transparent)
                                 .padding(horizontal = 14.dp, vertical = 9.dp),
                         )
                     }
@@ -297,99 +301,15 @@ fun SettingsScreen(vm: SettingsViewModel, onAddPlaylist: () -> Unit, onEditPlayl
                         SettingRow(stringResource(R.string.set_b_group_media_servers), stringResource(R.string.set_b_media_servers_expl), "›",
                             Modifier.focusRequester(mediaOpener)) { park(); mediaOpen = true }
                     }
-                    SettingsGroup.LIVE -> {
-                        SettingsHeading(R.string.set_h_playing, top = false)
-                        SwitchRow(stringResource(R.string.set_b_autoplay_title), stringResource(R.string.set_b_autoplay_expl),
-                            s.autoplayOnScroll, first) { on -> vm.update { it.copy(autoplayOnScroll = on) } }
-                        SwitchRow(stringResource(R.string.set_b_ok_full), stringResource(R.string.set_b_ok_full_expl),
-                            s.okFullScreen) { on -> vm.update { it.copy(okFullScreen = on) } }
-                        SwitchRow(stringResource(R.string.set_b_catch_up), stringResource(R.string.set_b_catch_up_expl), s.catchUpOn) { on -> vm.update { it.copy(catchUpOn = on) } }
-                        if (s.catchUpOn) SwitchRow(stringResource(R.string.set_b_left_hold_catch_up), stringResource(R.string.set_b_left_hold_catch_up_expl), s.leftHoldCatchUp) { on -> vm.update { it.copy(leftHoldCatchUp = on) } }
-                        SwitchRow(stringResource(R.string.set_b_catch_up_category), stringResource(R.string.set_b_catch_up_category_expl), s.showCatchUpCategory) { on -> vm.update { it.copy(showCatchUpCategory = on) } }
-                        SwitchRow(stringResource(R.string.set_b_live_badge), stringResource(R.string.set_b_live_badge_expl), s.showLiveBadge) { on -> vm.update { it.copy(showLiveBadge = on) } }
-                        SwitchRow(stringResource(R.string.set_b_last_channel), stringResource(R.string.set_b_last_channel_expl), s.lastChannelOnStart) { on ->
-                            vm.update { it.copy(lastChannelOnStart = on) }
-                        }
-                        SettingsHeading(R.string.set_h_tv_guide)
-                        SwitchRow(stringResource(R.string.set_b_wrap_list), stringResource(R.string.set_b_wrap_list_expl), s.wrapChannelList) { on -> vm.update { it.copy(wrapChannelList = on) } }
-                        SwitchRow(stringResource(R.string.set_b_reminder_switch), stringResource(R.string.set_b_reminder_switch_expl), s.reminderSwitch) { on -> vm.update { it.copy(reminderSwitch = on) } }
-                        ChoiceRow(stringResource(R.string.set_b_guide_timeout), stringResource(R.string.set_b_guide_timeout_expl), listOf(0, 1, 2, 5, 10, 30), s.guideTimeoutMin,
-                            { if (it == 0) stringResource(R.string.set_b_off) else stringResource(R.string.set_b_minutes, it) }, default = 0) { v -> vm.update { it.copy(guideTimeoutMin = v) } }
-                    }
+                    SettingsGroup.LIVE -> LiveSettingsGroup(vm, s, first)
                     SettingsGroup.EPG -> EpgGroupRows(vm, first, Modifier.focusRequester(sourcesOpener)) { park(); sourcesOpen = true }
                     SettingsGroup.CHANNELS -> ChannelGroupRows(vm, first, openers) { park(); page = it }
-                    SettingsGroup.VOD -> {
-                        SettingsHeading(R.string.set_h_vod_layout, top = false)
-                        SwitchRow(stringResource(R.string.set_b_vod_tabs), stringResource(R.string.set_b_vod_tabs_expl), s.vodTabs, first) { on -> vm.update { it.copy(vodTabs = on) } }
-                        ChoiceRow(stringResource(R.string.set_b_vod_sort), stringResource(R.string.set_b_vod_sort_expl), org.imdtv.iptvtv.data.settings.VodSort.entries, s.vodSort,
-                            { stringResource(it.labelRes) }, default = AppSettings().vodSort) { v -> vm.update { it.copy(vodSort = v) } }
-                        SwitchRow(stringResource(R.string.set_b_vod_all_one), stringResource(R.string.set_b_vod_all_one_expl), s.vodAllOneList) { on -> vm.update { it.copy(vodAllOneList = on) } }
-                        SwitchRow(stringResource(R.string.set_b_vod_tidy), stringResource(R.string.set_b_vod_tidy_expl), s.vodTidyTitles) { on -> vm.update { it.copy(vodTidyTitles = on) } }
-                        SettingsHeading(R.string.set_h_vod_categories)
-                        SwitchRow(stringResource(R.string.set_b_vod_recent), stringResource(R.string.set_b_vod_recent_expl), s.vodRecentlyAdded) { on -> vm.update { it.copy(vodRecentlyAdded = on) } }
-                        // Trending and the automatic library come from TMDB: without a key they say where to add one.
-                        val noKey = s.tmdbKey.isBlank()
-                        SwitchRow(stringResource(R.string.set_b_vod_trending), stringResource(if (noKey) R.string.set_b_needs_tmdb_key else R.string.set_b_vod_trending_expl), s.vodTrending) { on ->
-                            vm.update { it.copy(vodTrending = on) }; vm.startAutoLibrary(s.copy(vodTrending = on)) }
-                        SwitchRow(stringResource(R.string.set_b_auto_library), stringResource(if (noKey) R.string.set_b_needs_tmdb_key else R.string.set_b_auto_library_expl), s.vodAutoLibrary) { on ->
-                            vm.update { it.copy(vodAutoLibrary = on) }; vm.startAutoLibrary(s.copy(vodAutoLibrary = on)) }
-                        if (s.vodAutoLibrary) SwitchRow(stringResource(R.string.set_b_auto_library_all), stringResource(R.string.set_b_auto_library_all_expl), s.vodAutoLibraryAll) { on -> vm.update { it.copy(vodAutoLibraryAll = on) } }
-                        SettingsHeading(R.string.set_h_vod_playing)
-                        SwitchRow(stringResource(R.string.set_b_autoplay_next), stringResource(R.string.set_b_autoplay_next_expl), s.autoplayNext) { on -> vm.update { it.copy(autoplayNext = on) } }
-                        SwitchRow(stringResource(R.string.set_b_external_player), stringResource(R.string.set_b_external_player_expl), s.externalPlayer) { on -> vm.update { it.copy(externalPlayer = on) } }
-                        // User, 21 Dec: TMDB is a page of Movies & Series, not a group of its own.
-                        SettingsHeading(R.string.set_h_vod_tmdb)
-                        val tmdb = ChannelPage.TMDB
-                        SettingRow(stringResource(tmdb.titleRes), stringResource(tmdb.explanationRes), "›", Modifier.focusRequester(openers.getValue(tmdb))) { park(); page = tmdb }
-                    }
+                    SettingsGroup.VOD -> VodSettingsGroup(vm, s, first, openers) { park(); page = it }
                     SettingsGroup.RECORDING -> org.imdtv.iptvtv.recording.RecordingGroupRows(vm, first)
-                    SettingsGroup.PICTURE -> {
-                        SettingsHeading(R.string.set_h_picture, top = false)
-                        SwitchRow(stringResource(R.string.set_b_match_fps), stringResource(R.string.set_b_match_fps_expl),
-                            s.matchFrameRate, first) { on -> vm.update { it.copy(matchFrameRate = on) } }
-                        SettingsHeading(R.string.set_h_sound)
-                        ChoiceRow(stringResource(R.string.set_b_audio_decoder), stringResource(R.string.set_b_audio_decoder_expl),
-                            listOf(AudioDecoder.SOFTWARE, AudioDecoder.HARDWARE), s.audioDecoder,
-                            { if (it == AudioDecoder.HARDWARE) stringResource(R.string.set_b_hardware) else stringResource(R.string.set_b_software) }, default = AppSettings().audioDecoder) { d -> vm.update { it.copy(audioDecoder = d) } }
-                        ChoiceRow(stringResource(R.string.set_b_audio_sync), stringResource(R.string.set_b_audio_sync_expl), (-1000..1000 step 50).toList(), s.audioDelayMs,
-                            { if (it == 0) stringResource(R.string.set_b_audio_sync_off) else stringResource(R.string.set_b_audio_sync_ms, (if (it > 0) "+" else "") + it) },
-                            default = AppSettings().audioDelayMs) { v -> vm.update { it.copy(audioDelayMs = v) } }
-                        SettingsHeading(R.string.set_h_playback)
-                        ChoiceRow(stringResource(R.string.set_b_buffer), stringResource(R.string.set_b_buffer_expl), listOf(0, 5, 10, 15, 30), s.bufferSeconds,
-                            { if (it == 0) stringResource(R.string.set_b_buffer_default) else stringResource(R.string.set_b_buffer_s, it) },
-                            ) { v -> vm.update { it.copy(bufferSeconds = v) } } // no "(Default)" tag: the option is already called Default
-                        ChoiceRow(stringResource(R.string.set_b_skip_forward), stringResource(R.string.set_b_skip_forward_expl), listOf(0, 10, 15, 30, 60), s.skipForwardS,
-                            { if (it == 0) stringResource(R.string.set_b_buffer_default) else stringResource(R.string.set_b_buffer_s, it) }) { v -> vm.update { it.copy(skipForwardS = v) } }
-                        ChoiceRow(stringResource(R.string.set_b_skip_back), stringResource(R.string.set_b_skip_back_expl), listOf(0, 5, 10, 15, 30), s.skipBackS,
-                            { if (it == 0) stringResource(R.string.set_b_buffer_default) else stringResource(R.string.set_b_buffer_s, it) }) { v -> vm.update { it.copy(skipBackS = v) } }
-                        SwitchRow(stringResource(R.string.set_b_media_keys_skip), stringResource(R.string.set_b_media_keys_skip_expl), s.mediaKeysSkip) { on -> vm.update { it.copy(mediaKeysSkip = on) } }
-                        val subs = ChannelPage.SUBTITLES
-                        SettingRow(stringResource(subs.titleRes), stringResource(subs.explanationRes), "›", Modifier.focusRequester(openers.getValue(subs))) { park(); page = subs }
-                    }
+                    SettingsGroup.PICTURE -> PictureSettingsGroup(vm, s, first, openers) { park(); page = it }
                     SettingsGroup.HOME -> HomeRows(vm, rowsFocus)
                     SettingsGroup.APPEARANCE -> PageRows(listOf(ChannelPage.APPEARANCE_APP, ChannelPage.APPEARANCE_LIVE, ChannelPage.APPEARANCE_VOD), vm, rowsFocus, openers) { park(); page = it }
-                    SettingsGroup.REMOTE -> {
-                        SettingsHeading(R.string.set_h_full_screen, top = false)
-                        WatchingRows(vm, rowsFocus)
-                        SettingsHeading(R.string.set_h_tv_guide)
-                        ChoiceRow(stringResource(R.string.set_b_back_guide), stringResource(R.string.set_b_back_guide_expl),
-                            listOf(0, 1, 2), if (s.backToFullScreen) 2 else if (s.backToCategories) 1 else 0,
-                            { stringResource(when (it) { 2 -> R.string.set_b_go_fullscreen; 1 -> R.string.set_b_go_categories; else -> R.string.set_b_go_menu }) }, default = 0) { v ->
-                            vm.update { it.copy(backToFullScreen = v == 2, backToCategories = v == 1) } }
-                        SwitchRow(stringResource(R.string.set_b_hold_back), stringResource(R.string.set_b_hold_back_expl), s.holdBackOther) { on -> vm.update { it.copy(holdBackOther = on) } }
-                        SwitchRow(stringResource(R.string.set_b_hold_back_playing), stringResource(R.string.set_b_hold_back_playing_expl), s.holdBackToPlaying) { on -> vm.update { it.copy(holdBackToPlaying = on) } }
-                        SwitchRow(stringResource(R.string.set_a_rail_open_on_focus), stringResource(R.string.set_a_rail_open_on_focus_expl), s.railOpenOnFocus) { on -> vm.update { it.copy(railOpenOnFocus = on) } }
-                        // #129: Off / Up and down / Left and right, kept as the two switches it was built from.
-                        ChoiceRow(stringResource(R.string.set_a_rail_hold_jump), stringResource(R.string.set_a_rail_hold_jump_expl), listOf(0, 1, 2),
-                            if (!s.railHoldJump) 0 else if (s.railHoldSides) 2 else 1,
-                            { stringResource(when (it) { 2 -> R.string.set_a_rail_hold_sides; 1 -> R.string.set_a_rail_hold_updown; else -> R.string.set_b_off }) }, default = 1,
-                        ) { v -> vm.update { it.copy(railHoldJump = v != 0, railHoldSides = v == 2) } }
-                        RemoteButtonRows(vm)
-                        SettingsHeading(R.string.set_h_app)
-                        SwitchRow(stringResource(R.string.set_b_confirm_exit), stringResource(R.string.set_b_confirm_exit_expl), s.confirmExit) { on ->
-                            vm.update { it.copy(confirmExit = on) }
-                        }
-                    }
+                    SettingsGroup.REMOTE -> RemoteSettingsGroup(vm, s, rowsFocus)
                     SettingsGroup.PARENTAL -> {
                         // Once on, the page itself takes the PIN (or backup word): it can turn the controls off.
                         val parental = ChannelPage.PARENTAL
@@ -400,20 +320,7 @@ fun SettingsScreen(vm: SettingsViewModel, onAddPlaylist: () -> Unit, onEditPlayl
                         }
                     }
                     SettingsGroup.SPORTS -> org.imdtv.iptvtv.ui.sports.SportsSettingsRows(s, vm::update, first)
-                    SettingsGroup.SYSTEM -> {
-                        SettingsHeading(R.string.set_h_android_tv, top = false)
-                        StartOnBootRow(s.startOnBoot, first) { on -> vm.update { it.copy(startOnBoot = on) } }
-                        SwitchRow(stringResource(R.string.set_b_home_live), stringResource(R.string.set_b_home_live_expl), s.homeLive) { on -> vm.update { it.copy(homeLive = on) } }
-                        SwitchRow(stringResource(R.string.set_b_home_vod), stringResource(R.string.set_b_home_vod_expl), s.homeVod) { on -> vm.update { it.copy(homeVod = on) } }
-                        SettingsHeading(R.string.set_h_general)
-                        LanguageChoiceRow()
-                        var confirmHistory by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
-                        val historyCleared = stringResource(R.string.set_b_clear_history)
-                        val cleared = stringResource(R.string.set_b_history_cleared)
-                        SettingRow(historyCleared,
-                            stringResource(if (confirmHistory) R.string.set_b_clear_history_confirm else R.string.set_b_clear_history_expl), null,
-                        ) { if (confirmHistory) { vm.clearWatchHistory(); confirmHistory = false; vm.notice.value = cleared } else confirmHistory = true }
-                    }
+                    SettingsGroup.SYSTEM -> SystemSettingsGroup(vm, s, first)
                     SettingsGroup.BACKUP -> {
                         SettingRow(stringResource(R.string.set_b_backup_restore), stringResource(R.string.set_b_backup_restore_expl), "›",
                             first.focusRequester(backupOpener)) { park(); backupOpen = true }
@@ -431,6 +338,118 @@ fun SettingsScreen(vm: SettingsViewModel, onAddPlaylist: () -> Unit, onEditPlayl
         // The same bar as Manage channels' "5 channels hidden"; not focusable, so it never takes focus from the rows.
         notice?.let { androidx.compose.ui.window.Popup(alignment = Alignment.BottomCenter) { org.imdtv.iptvtv.ui.InfoBar(it, Modifier.padding(bottom = 40.dp)) } }
     }
+}
+
+@Composable
+private fun LiveSettingsGroup(vm: SettingsViewModel, s: AppSettings, first: Modifier) {
+    SettingsHeading(R.string.set_h_playing, top = false)
+    SwitchRow(stringResource(R.string.set_b_autoplay_title), stringResource(R.string.set_b_autoplay_expl),
+        s.autoplayOnScroll, first) { on -> vm.update { it.copy(autoplayOnScroll = on) } }
+    SwitchRow(stringResource(R.string.set_b_ok_full), stringResource(R.string.set_b_ok_full_expl),
+        s.okFullScreen) { on -> vm.update { it.copy(okFullScreen = on) } }
+    SwitchRow(stringResource(R.string.set_b_catch_up), stringResource(R.string.set_b_catch_up_expl), s.catchUpOn) { on -> vm.update { it.copy(catchUpOn = on) } }
+    if (s.catchUpOn) SwitchRow(stringResource(R.string.set_b_left_hold_catch_up), stringResource(R.string.set_b_left_hold_catch_up_expl), s.leftHoldCatchUp) { on -> vm.update { it.copy(leftHoldCatchUp = on) } }
+    SwitchRow(stringResource(R.string.set_b_catch_up_category), stringResource(R.string.set_b_catch_up_category_expl), s.showCatchUpCategory) { on -> vm.update { it.copy(showCatchUpCategory = on) } }
+    SwitchRow(stringResource(R.string.set_b_live_badge), stringResource(R.string.set_b_live_badge_expl), s.showLiveBadge) { on -> vm.update { it.copy(showLiveBadge = on) } }
+    SwitchRow(stringResource(R.string.set_b_last_channel), stringResource(R.string.set_b_last_channel_expl), s.lastChannelOnStart) { on ->
+        vm.update { it.copy(lastChannelOnStart = on) }
+    }
+    SettingsHeading(R.string.set_h_tv_guide)
+    SwitchRow(stringResource(R.string.set_b_wrap_list), stringResource(R.string.set_b_wrap_list_expl), s.wrapChannelList) { on -> vm.update { it.copy(wrapChannelList = on) } }
+    SwitchRow(stringResource(R.string.set_b_reminder_switch), stringResource(R.string.set_b_reminder_switch_expl), s.reminderSwitch) { on -> vm.update { it.copy(reminderSwitch = on) } }
+    ChoiceRow(stringResource(R.string.set_b_guide_timeout), stringResource(R.string.set_b_guide_timeout_expl), listOf(0, 1, 2, 5, 10, 30), s.guideTimeoutMin,
+        { if (it == 0) stringResource(R.string.set_b_off) else stringResource(R.string.set_b_minutes, it) }, default = 0) { v -> vm.update { it.copy(guideTimeoutMin = v) } }
+}
+
+@Composable
+private fun VodSettingsGroup(vm: SettingsViewModel, s: AppSettings, first: Modifier, openers: Map<ChannelPage, FocusRequester>, openPage: (ChannelPage) -> Unit) {
+    SettingsHeading(R.string.set_h_vod_layout, top = false)
+    SwitchRow(stringResource(R.string.set_b_vod_tabs), stringResource(R.string.set_b_vod_tabs_expl), s.vodTabs, first) { on -> vm.update { it.copy(vodTabs = on) } }
+    ChoiceRow(stringResource(R.string.set_b_vod_sort), stringResource(R.string.set_b_vod_sort_expl), org.imdtv.iptvtv.data.settings.VodSort.entries, s.vodSort,
+        { stringResource(it.labelRes) }, default = AppSettings().vodSort) { v -> vm.update { it.copy(vodSort = v) } }
+    SwitchRow(stringResource(R.string.set_b_vod_all_one), stringResource(R.string.set_b_vod_all_one_expl), s.vodAllOneList) { on -> vm.update { it.copy(vodAllOneList = on) } }
+    SwitchRow(stringResource(R.string.set_b_vod_tidy), stringResource(R.string.set_b_vod_tidy_expl), s.vodTidyTitles) { on -> vm.update { it.copy(vodTidyTitles = on) } }
+    SettingsHeading(R.string.set_h_vod_categories)
+    SwitchRow(stringResource(R.string.set_b_vod_recent), stringResource(R.string.set_b_vod_recent_expl), s.vodRecentlyAdded) { on -> vm.update { it.copy(vodRecentlyAdded = on) } }
+    // Trending and the automatic library come from TMDB: without a key they say where to add one.
+    val noKey = s.tmdbKey.isBlank()
+    SwitchRow(stringResource(R.string.set_b_vod_trending), stringResource(if (noKey) R.string.set_b_needs_tmdb_key else R.string.set_b_vod_trending_expl), s.vodTrending) { on ->
+        vm.update { it.copy(vodTrending = on) }; vm.startAutoLibrary(s.copy(vodTrending = on)) }
+    SwitchRow(stringResource(R.string.set_b_auto_library), stringResource(if (noKey) R.string.set_b_needs_tmdb_key else R.string.set_b_auto_library_expl), s.vodAutoLibrary) { on ->
+        vm.update { it.copy(vodAutoLibrary = on) }; vm.startAutoLibrary(s.copy(vodAutoLibrary = on)) }
+    if (s.vodAutoLibrary) SwitchRow(stringResource(R.string.set_b_auto_library_all), stringResource(R.string.set_b_auto_library_all_expl), s.vodAutoLibraryAll) { on -> vm.update { it.copy(vodAutoLibraryAll = on) } }
+    SettingsHeading(R.string.set_h_vod_playing)
+    SwitchRow(stringResource(R.string.set_b_autoplay_next), stringResource(R.string.set_b_autoplay_next_expl), s.autoplayNext) { on -> vm.update { it.copy(autoplayNext = on) } }
+    SwitchRow(stringResource(R.string.set_b_external_player), stringResource(R.string.set_b_external_player_expl), s.externalPlayer) { on -> vm.update { it.copy(externalPlayer = on) } }
+    // User, 21 Dec: TMDB is a page of Movies & Series, not a group of its own.
+    SettingsHeading(R.string.set_h_vod_tmdb)
+    val tmdb = ChannelPage.TMDB
+    SettingRow(stringResource(tmdb.titleRes), stringResource(tmdb.explanationRes), "›", Modifier.focusRequester(openers.getValue(tmdb))) { openPage(tmdb) }
+}
+
+@Composable
+private fun PictureSettingsGroup(vm: SettingsViewModel, s: AppSettings, first: Modifier, openers: Map<ChannelPage, FocusRequester>, openPage: (ChannelPage) -> Unit) {
+    SettingsHeading(R.string.set_h_picture, top = false)
+    SwitchRow(stringResource(R.string.set_b_match_fps), stringResource(R.string.set_b_match_fps_expl),
+        s.matchFrameRate, first) { on -> vm.update { it.copy(matchFrameRate = on) } }
+    SettingsHeading(R.string.set_h_sound)
+    ChoiceRow(stringResource(R.string.set_b_audio_decoder), stringResource(R.string.set_b_audio_decoder_expl),
+        listOf(AudioDecoder.SOFTWARE, AudioDecoder.HARDWARE), s.audioDecoder,
+        { if (it == AudioDecoder.HARDWARE) stringResource(R.string.set_b_hardware) else stringResource(R.string.set_b_software) }, default = AppSettings().audioDecoder) { d -> vm.update { it.copy(audioDecoder = d) } }
+    ChoiceRow(stringResource(R.string.set_b_audio_sync), stringResource(R.string.set_b_audio_sync_expl), (-1000..1000 step 50).toList(), s.audioDelayMs,
+        { if (it == 0) stringResource(R.string.set_b_audio_sync_off) else stringResource(R.string.set_b_audio_sync_ms, (if (it > 0) "+" else "") + it) },
+        default = AppSettings().audioDelayMs) { v -> vm.update { it.copy(audioDelayMs = v) } }
+    SettingsHeading(R.string.set_h_playback)
+    ChoiceRow(stringResource(R.string.set_b_buffer), stringResource(R.string.set_b_buffer_expl), listOf(0, 5, 10, 15, 30), s.bufferSeconds,
+        { if (it == 0) stringResource(R.string.set_b_buffer_default) else stringResource(R.string.set_b_buffer_s, it) },
+        ) { v -> vm.update { it.copy(bufferSeconds = v) } } // no "(Default)" tag: the option is already called Default
+    ChoiceRow(stringResource(R.string.set_b_skip_forward), stringResource(R.string.set_b_skip_forward_expl), listOf(0, 10, 15, 30, 60), s.skipForwardS,
+        { if (it == 0) stringResource(R.string.set_b_buffer_default) else stringResource(R.string.set_b_buffer_s, it) }) { v -> vm.update { it.copy(skipForwardS = v) } }
+    ChoiceRow(stringResource(R.string.set_b_skip_back), stringResource(R.string.set_b_skip_back_expl), listOf(0, 5, 10, 15, 30), s.skipBackS,
+        { if (it == 0) stringResource(R.string.set_b_buffer_default) else stringResource(R.string.set_b_buffer_s, it) }) { v -> vm.update { it.copy(skipBackS = v) } }
+    SwitchRow(stringResource(R.string.set_b_media_keys_skip), stringResource(R.string.set_b_media_keys_skip_expl), s.mediaKeysSkip) { on -> vm.update { it.copy(mediaKeysSkip = on) } }
+    val subs = ChannelPage.SUBTITLES
+    SettingRow(stringResource(subs.titleRes), stringResource(subs.explanationRes), "›", Modifier.focusRequester(openers.getValue(subs))) { openPage(subs) }
+}
+
+@Composable
+private fun RemoteSettingsGroup(vm: SettingsViewModel, s: AppSettings, rowsFocus: FocusRequester) {
+    SettingsHeading(R.string.set_h_full_screen, top = false)
+    WatchingRows(vm, rowsFocus)
+    SettingsHeading(R.string.set_h_tv_guide)
+    ChoiceRow(stringResource(R.string.set_b_back_guide), stringResource(R.string.set_b_back_guide_expl),
+        listOf(0, 1, 2), if (s.backToFullScreen) 2 else if (s.backToCategories) 1 else 0,
+        { stringResource(when (it) { 2 -> R.string.set_b_go_fullscreen; 1 -> R.string.set_b_go_categories; else -> R.string.set_b_go_menu }) }, default = 0) { v ->
+        vm.update { it.copy(backToFullScreen = v == 2, backToCategories = v == 1) } }
+    SwitchRow(stringResource(R.string.set_b_hold_back), stringResource(R.string.set_b_hold_back_expl), s.holdBackOther) { on -> vm.update { it.copy(holdBackOther = on) } }
+    SwitchRow(stringResource(R.string.set_b_hold_back_playing), stringResource(R.string.set_b_hold_back_playing_expl), s.holdBackToPlaying) { on -> vm.update { it.copy(holdBackToPlaying = on) } }
+    SwitchRow(stringResource(R.string.set_a_rail_open_on_focus), stringResource(R.string.set_a_rail_open_on_focus_expl), s.railOpenOnFocus) { on -> vm.update { it.copy(railOpenOnFocus = on) } }
+    // #129: Off / Up and down / Left and right, kept as the two switches it was built from.
+    ChoiceRow(stringResource(R.string.set_a_rail_hold_jump), stringResource(R.string.set_a_rail_hold_jump_expl), listOf(0, 1, 2),
+        if (!s.railHoldJump) 0 else if (s.railHoldSides) 2 else 1,
+        { stringResource(when (it) { 2 -> R.string.set_a_rail_hold_sides; 1 -> R.string.set_a_rail_hold_updown; else -> R.string.set_b_off }) }, default = 1,
+    ) { v -> vm.update { it.copy(railHoldJump = v != 0, railHoldSides = v == 2) } }
+    RemoteButtonRows(vm)
+    SettingsHeading(R.string.set_h_app)
+    SwitchRow(stringResource(R.string.set_b_confirm_exit), stringResource(R.string.set_b_confirm_exit_expl), s.confirmExit) { on ->
+        vm.update { it.copy(confirmExit = on) }
+    }
+}
+
+@Composable
+private fun SystemSettingsGroup(vm: SettingsViewModel, s: AppSettings, first: Modifier) {
+    SettingsHeading(R.string.set_h_android_tv, top = false)
+    StartOnBootRow(s.startOnBoot, first) { on -> vm.update { it.copy(startOnBoot = on) } }
+    SwitchRow(stringResource(R.string.set_b_home_live), stringResource(R.string.set_b_home_live_expl), s.homeLive) { on -> vm.update { it.copy(homeLive = on) } }
+    SwitchRow(stringResource(R.string.set_b_home_vod), stringResource(R.string.set_b_home_vod_expl), s.homeVod) { on -> vm.update { it.copy(homeVod = on) } }
+    SettingsHeading(R.string.set_h_general)
+    LanguageChoiceRow()
+    var confirmHistory by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    val historyCleared = stringResource(R.string.set_b_clear_history)
+    val cleared = stringResource(R.string.set_b_history_cleared)
+    SettingRow(historyCleared,
+        stringResource(if (confirmHistory) R.string.set_b_clear_history_confirm else R.string.set_b_clear_history_expl), null,
+    ) { if (confirmHistory) { vm.clearWatchHistory(); confirmHistory = false; vm.notice.value = cleared } else confirmHistory = true }
 }
 
 /** A sub-heading over related rows, as on the EPG sources page (user, 15 Dec). [top] false for a page's first. */
@@ -496,6 +515,10 @@ fun SettingRow(
     /** Text, not a button: a darker card, never drawn focused. The caller keeps focus off it (focusProperties). */
     info: Boolean = false, onClick: () -> Unit,
 ) {
+    val theme = LocalTheme.current
+    val premium = theme.id.isPremium
+    val focusFill = if (premium) theme.colors.focus else Color.White
+    val focusText = if (premium) theme.colors.onFocus else Color.Black
     // Always the alpha modifier, so enabled flipping keeps the same focus node (a focused row losing it threw focus to the groups).
     FocusBox(onClick = { if (enabled && !info) onClick() }, modifier = modifier.alpha(if (enabled) 1f else .4f)) { focused ->
         val f = (focused && !info) || moving
@@ -505,18 +528,18 @@ fun SettingRow(
         val bring = androidx.compose.runtime.remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
         if (f) androidx.compose.runtime.LaunchedEffect(explanation, value) { androidx.compose.runtime.withFrameNanos { }; bring.bringIntoView() }
         Row(
-            Modifier.fillMaxWidth().bringIntoViewRequester(bring).clip(RoundedCornerShape(10.dp)).background(if (moving) MOVING else if (f) Color.White else if (info) Color(0x40000000) else Color(0x14FFFFFF))
+            Modifier.fillMaxWidth().bringIntoViewRequester(bring).clip(RoundedCornerShape(10.dp)).background(if (moving) MOVING else if (f) focusFill else if (info) Color(0x40000000) else if (premium) theme.colors.cell.copy(alpha = .65f) else Color(0x14FFFFFF))
                 .padding(horizontal = 18.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f)) {
-                Text(title, fontSize = 16.sp, color = if (f) Color.Black else Color.White)
-                Text(explanation, fontSize = 12.sp, lineHeight = 16.sp, color = if (f) Color(0xFF555555) else LocalTheme.current.colors.muted)
+                Text(title, fontSize = 16.sp, color = if (f) { if (moving) Color.Black else focusText } else Color.White)
+                Text(explanation, fontSize = 12.sp, lineHeight = 16.sp, color = if (f) { if (premium && !moving) focusText.copy(alpha = .85f) else Color(0xFF555555) } else theme.colors.muted)
             }
             if (value != null) {
                 Spacer(Modifier.width(16.dp))
                 // One line, at most 45% of the row (and 320 dp): a long value (a clean-up list, a URL in narrow Xcube) must not squeeze the title to nothing.
-                Text(value, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = if (f) Color.Black else Color.White,
+                Text(value, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = if (f) { if (moving) Color.Black else focusText } else Color.White,
                     maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = valueMax))
             }
             if (toggle != null) { Spacer(Modifier.width(16.dp)); Toggle(toggle, f) }

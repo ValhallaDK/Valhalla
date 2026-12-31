@@ -123,7 +123,14 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
 
     val providers: StateFlow<List<ProviderEntity>> = kotlinx.coroutines.flow.combine(c.db.providerDao().observeAll(), c.settings.settings.map { it.playlistOrder }) { l, o -> l.inPlaylistOrder(o) }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
-    fun sources(providerId: Long): Flow<List<EpgSourceEntity>> = c.db.epgDao().observeSources(providerId)
+    fun sources(providerId: Long): Flow<List<EpgSourceEntity>> =
+        c.db.epgDao().observeSources(providerId).map { rows ->
+            val p = c.db.providerDao().get(providerId)
+            if (p == null || p.type != org.imdtv.iptvtv.data.db.ProviderType.XTREAM) rows else {
+                val url = c.providerRepository.ownEpgUrls(p).single()
+                rows.filter { it.url == url && it.origin != org.imdtv.iptvtv.data.db.ORIGIN_EPGSHARE }.take(1)
+            }
+        }.flowOn(kotlinx.coroutines.Dispatchers.IO)
 
     /** The active playlist's EPG sources (TV guide page). */
     val activeSources: StateFlow<List<EpgSourceEntity>> by lazy { perProvider(emptyList()) { sources(it) } } // providerId is declared below
@@ -133,7 +140,11 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
     fun setCatchUpOffset(providerId: Long, minutes: Int) { viewModelScope.launch { c.db.providerDao().setCatchUpOffset(providerId, minutes) } }
     fun setOffsetAll(providerId: Long, minutes: Int) { viewModelScope.launch { c.db.epgDao().setOffsetAll(providerId, minutes) } }
     fun addSource(providerId: Long, url: String) {
-        viewModelScope.launch { c.providerRepository.addEpgSource(providerId, url.trim(), null); EpgRefreshWorker.runNow(getApplication()) }
+        viewModelScope.launch {
+            if (c.db.providerDao().get(providerId)?.type == org.imdtv.iptvtv.data.db.ProviderType.XTREAM) return@launch
+            c.providerRepository.addEpgSource(providerId, url.trim(), null)
+            EpgRefreshWorker.runNow(getApplication())
+        }
     }
     fun removeSource(providerId: Long, id: Long) {
         viewModelScope.launch { c.providerRepository.removeEpgSource(id); c.epgMatcher.rematch(providerId) }
@@ -243,20 +254,27 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun setHidden(cat: CategoryEntity, hidden: Boolean) { viewModelScope.launch { c.db.categoryDao().setHidden(cat.id, hidden) } }
+    fun setHidden(cat: CategoryEntity, hidden: Boolean) { viewModelScope.launch { c.db.categoryDao().setHidden(cat.id, hidden); if (cat.kind == Kind.LIVE) EpgRefreshWorker.visibilityChanged(getApplication()) } }
     fun channelsIn(categoryId: Long) = c.db.channelDao().observeAllByCategory(categoryId)
     fun mergeCounts(categoryId: Long) = c.db.channelDao().observeMergeCounts(categoryId).map { l -> l.associate { it.id to it.n } }
     suspend fun mergedMembers(head: org.imdtv.iptvtv.data.db.ChannelEntity) = org.imdtv.iptvtv.data.repo.ChannelMerge.members(c.db.channelDao(), head)
     suspend fun setMerged(member: org.imdtv.iptvtv.data.db.ChannelEntity, head: org.imdtv.iptvtv.data.db.ChannelEntity, on: Boolean) =
         if (on) org.imdtv.iptvtv.data.repo.ChannelMerge.merge(c.db, member, head) else org.imdtv.iptvtv.data.repo.ChannelMerge.unmergeOne(c.db, member)
-    fun setChannelsHidden(ids: List<Long>, hidden: Boolean) { viewModelScope.launch { c.db.channelDao().setHiddenForIds(ids, hidden) } }
+    fun setChannelsHidden(ids: List<Long>, hidden: Boolean) { viewModelScope.launch { c.db.channelDao().setHiddenForIds(ids, hidden); EpgRefreshWorker.visibilityChanged(getApplication()) } }
     fun setAllHidden(hidden: Boolean) = launchFor { p ->
         val k = categoryKind.value
         (categoryRows.value.filter { it.category.kind == k }.map { it.category.providerId } + p).distinct().forEach { c.db.categoryDao().setHiddenForKind(it, k, hidden) }
+        if (k == Kind.LIVE) EpgRefreshWorker.visibilityChanged(getApplication())
     }
     // One move at a time: quick presses each read the order the last one wrote.
     private val moveLock = kotlinx.coroutines.sync.Mutex()
     fun move(cat: CategoryEntity, delta: Int) = launchFor { _ -> moveLock.withLock { categoryRepo.move(cat.providerId, cat.kind, cat.id, delta) } }
+    fun moveTo(cat: CategoryEntity, index: Int) = launchFor { _ -> moveLock.withLock { categoryRepo.moveTo(cat.providerId, cat.kind, cat.id, index) } }
+    /** One transaction for the whole selection, even when Movies/Series show several playlists. */
+    suspend fun moveSelectedToTop(kind: Kind, selected: List<CategoryEntity>): Int = moveLock.withLock {
+        categoryRepo.moveSelectedToTop(kind, selected.filter { it.kind == kind }
+            .groupBy { it.providerId }.mapValues { (_, rows) -> rows.mapTo(HashSet()) { it.id } })
+    }
     // --- Sort by (issue #9), as the guide's long-press menu ---
     private fun strip() = org.imdtv.iptvtv.data.catalogue.channelStrip(nameStrip.value, settings.value.removeNameSymbols, settings.value.capitaliseNames)
     fun sortOf(e: org.imdtv.iptvtv.data.repo.RailEntry): Flow<org.imdtv.iptvtv.data.db.SortBy> =
@@ -290,12 +308,14 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
     fun setMatchTvLanguage(on: Boolean) = launchFor { p ->
         c.settings.update { it.copy(matchTvLanguage = on) }
         categoryRepo.matchLanguage(p, if (on) tvLanguage else null)
+        EpgRefreshWorker.visibilityChanged(getApplication())
     }
 
     fun setCountriesShown(countries: List<String?>, shown: Boolean) = launchFor { p ->
         val dao = c.db.categoryDao()
         countries.filterNotNull().takeIf { it.isNotEmpty() }?.let { dao.setHiddenForCountries(p, it, !shown) }
         if (null in countries) dao.setHiddenForNoCountry(p, !shown)
+        EpgRefreshWorker.visibilityChanged(getApplication())
     }
 
     val nameStrip: StateFlow<String> = perProvider("") { p -> c.db.providerDao().observe(p).map { it?.nameStrip.orEmpty() } }

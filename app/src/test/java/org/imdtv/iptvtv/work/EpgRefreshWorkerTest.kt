@@ -9,11 +9,21 @@ import androidx.work.WorkInfo
 import org.junit.Test
 
 class EpgRefreshWorkerTest {
+    @Test fun providerXmltvDownloadsFirstWithoutChangingSourcePriority() {
+        val open = org.imdtv.iptvtv.data.db.EpgSourceEntity(id = 1, providerId = 1, url = "https://e/guide.xml.gz", priority = 0)
+        val panel = org.imdtv.iptvtv.data.db.EpgSourceEntity(id = 2, providerId = 1, url = "http://panel:8080/xmltv.php", priority = 1)
+        assertEquals(listOf(panel, open), EpgRefreshWorker.prioritizeDownloads(listOf(open, panel)))
+        assertTrue(EpgRefreshWorker.recentlyImported(1_000L, 2_000L))
+        assertFalse(EpgRefreshWorker.recentlyImported(1_000L, 400_000L))
+        assertFalse(EpgRefreshWorker.recentlyImported(null, 2_000L))
+    }
+
     @Test
-    fun retriesOnlyWhenEverySourceFailed() {
-        assertTrue(EpgRefreshWorker.shouldRetry(attempted = 2, failed = 2))
-        assertFalse(EpgRefreshWorker.shouldRetry(attempted = 3, failed = 1)) // one dead feed mustn't re-import the good ones
-        assertFalse(EpgRefreshWorker.shouldRetry(attempted = 0, failed = 0))
+    fun partialFailuresRetryButSuccessfulSourcesAreSkipped() {
+        assertTrue(EpgRefreshWorker.retryOverdue(failed = 1, attempt = 0))
+        assertTrue(EpgRefreshWorker.importedThisRun(lastFetched = 2L, firstStart = 1L))
+        assertFalse(EpgRefreshWorker.importedThisRun(lastFetched = null, firstStart = 1L))
+        assertFalse(EpgRefreshWorker.retryOverdue(failed = 1, attempt = 4))
     }
 
     @Test
@@ -60,5 +70,26 @@ class EpgRefreshWorkerTest {
         assertEquals(ExistingWorkPolicy.KEEP, EpgRefreshWorker.overduePolicy(listOf(WorkInfo.State.RUNNING)))
         assertEquals(ExistingWorkPolicy.REPLACE, EpgRefreshWorker.overduePolicy(listOf(WorkInfo.State.ENQUEUED)))
         assertEquals(ExistingWorkPolicy.REPLACE, EpgRefreshWorker.overduePolicy(emptyList()))
+    }
+    @Test fun scopeFingerprintTracksSelectionRatherThanOrder() {
+        val sig = EpgRefreshWorker::scopeFingerprint
+        val a = sig(listOf(1L, 3L), setOf("DK", "US"), emptyList())
+        assertEquals(a, sig(listOf(3L, 1L), setOf("US", "DK"), emptyList()))
+        assertFalse(a == sig(listOf(1L), setOf("DK", "US"), emptyList()))
+        assertFalse(a == sig(listOf(1L, 3L), setOf("DK"), emptyList()))
+        assertFalse(a == sig(listOf(1L, 3L), setOf("DK", "US"), listOf("1:2:manual")))
+    }
+
+
+    @Test fun selectionFingerprintTracksIdentityAndRetention() {
+        val a = org.imdtv.iptvtv.data.db.GuideChannelIdentity(1L, "DR1", "dr1.dk")
+        val b = org.imdtv.iptvtv.data.db.GuideChannelIdentity(2L, "TV2", "tv2.dk")
+        fun fp(rows: List<org.imdtv.iptvtv.data.db.GuideChannelIdentity>, days: String = "7") =
+            EpgRefreshWorker.selectionFingerprint(rows, setOf("DK"), emptyList(), listOf(days))
+        val original = fp(listOf(a, b))
+        assertEquals(original, fp(listOf(b, a)))
+        assertFalse(original == fp(listOf(a.copy(tvgId = "new.dk"), b)))
+        assertFalse(original == fp(listOf(a.copy(name = "DR 1 HD"), b)))
+        assertFalse(original == fp(listOf(a,b), "3"))
     }
 }

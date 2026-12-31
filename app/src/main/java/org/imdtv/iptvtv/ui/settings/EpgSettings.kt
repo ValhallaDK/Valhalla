@@ -117,14 +117,17 @@ fun guideStatus(sources: List<EpgSourceEntity>, off: Set<String> = emptySet()): 
 @Composable
 fun EpgGroupRows(vm: SettingsViewModel, first: Modifier, sourcesOpener: Modifier, onOpenSources: () -> Unit) {
     val s by vm.settings.collectAsState()
+    val activeId by vm.providerId.collectAsState()
+    val playlists by vm.providers.collectAsState()
+    val panelOnly = playlists.any { it.id == activeId && it.type == org.imdtv.iptvtv.data.db.ProviderType.XTREAM }
     val sources by vm.activeSources.collectAsState()
     var confirmClear by remember { mutableStateOf(false) }
     var osPrompt by remember { mutableStateOf(false) }
     val updating by vm.guideUpdating.collectAsState()
     val waiting by vm.guideWaiting.collectAsState()
     SettingsHeading(R.string.set_h_sources, top = false)
-    SettingRow(stringResource(R.string.set_a_epg_sources), stringResource(R.string.set_a_epg_sources_expl), "${sources.size} ›", first.then(sourcesOpener)) { onOpenSources() }
-    PriorityRows(R.string.set_a_priority_where_guides, s.guideOrder, GuideKind.entries, 3, { stringResource(it.labelRes) }, defaults = DEFAULT_GUIDE_ORDER) { order ->
+    SettingRow(stringResource(R.string.set_a_epg_sources), if (panelOnly) "Xtream XMLTV" else stringResource(R.string.set_a_epg_sources_expl), "${sources.size} ›", first.then(sourcesOpener)) { onOpenSources() }
+    if (!panelOnly) PriorityRows(R.string.set_a_priority_where_guides, s.guideOrder, GuideKind.entries, 3, { stringResource(it.labelRes) }, defaults = DEFAULT_GUIDE_ORDER) { order ->
         // #135: open-source first downloads every shown country's guide, which is slow; offer the page that turns them off.
         if (order.firstOrNull() == GuideKind.OPEN_SOURCE && s.guideOrder.firstOrNull() != GuideKind.OPEN_SOURCE) osPrompt = true
         vm.setGuideOrder(order)
@@ -206,25 +209,27 @@ fun EpgSourcesPage(vm: SettingsViewModel, modifier: Modifier, first: FocusReques
         } else key(shown.id) {
             val p = shown
             val sources by remember(p.id) { vm.sources(p.id) }.collectAsState(emptyList())
-// Sub-headings for each part (user, 15 Dec).
-            Text(stringResource(R.string.set_a_new_source), fontSize = 15.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, color = Color.White, modifier = Modifier.padding(top = 0.dp))
-            EditRow(stringResource(R.string.set_a_add_source), stringResource(R.string.set_a_add_source_expl), null, "", Modifier.focusRequester(first), KeyboardType.Uri) { url ->
-                if (Uri.parse(url).host != null) vm.addSource(p.id, url)
+            val panelOnly = p.type == org.imdtv.iptvtv.data.db.ProviderType.XTREAM
+            if (!panelOnly) {
+                Text(stringResource(R.string.set_a_new_source), fontSize = 15.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, color = Color.White, modifier = Modifier.padding(top = 0.dp))
+                EditRow(stringResource(R.string.set_a_add_source), stringResource(R.string.set_a_add_source_expl), null, "", Modifier.focusRequester(first), KeyboardType.Uri) { url ->
+                    if (Uri.parse(url).host != null) vm.addSource(p.id, url)
+                }
+                // #40: the same phone form as Add playlist; each address sent (several: spaces or commas between) is added as if typed.
+                var phone by remember { mutableStateOf(false) }
+                val qrSpot = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+                LaunchedEffect(phone) { if (phone) { kotlinx.coroutines.delay(150); qrSpot.bringIntoView() } } // the address under the QR starts off screen
+                SettingRow(stringResource(R.string.set_b_use_phone), stringResource(R.string.set_a_add_source_expl), null) { phone = !phone }
+                if (phone) PhoneFormQr("addepg", stringResource(R.string.set_a_add_source), emptyList(), "",
+                    listOf(org.imdtv.iptvtv.data.support.PhoneField("url", stringResource(R.string.set_b_epg_urls))),
+                    onSubmit = { form ->
+                        form["url"].orEmpty().split(Regex("""[\s,]+""")).filter { Uri.parse(it).host != null }.forEach { vm.addSource(p.id, it) }
+                    }, Modifier.fillMaxWidth().padding(top = 6.dp).bringIntoViewRequester(qrSpot),
+                    done = stringResource(R.string.set_a_phone_epg_done))
             }
-            // #40: the same phone form as Add playlist; each address sent (several: spaces or commas between) is added as if typed.
-            var phone by remember { mutableStateOf(false) }
-            val qrSpot = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
-            LaunchedEffect(phone) { if (phone) { kotlinx.coroutines.delay(150); qrSpot.bringIntoView() } } // the address under the QR starts off screen
-            SettingRow(stringResource(R.string.set_b_use_phone), stringResource(R.string.set_a_add_source_expl), null) { phone = !phone }
-            if (phone) PhoneFormQr("addepg", stringResource(R.string.set_a_add_source), emptyList(), "",
-                listOf(org.imdtv.iptvtv.data.support.PhoneField("url", stringResource(R.string.set_b_epg_urls))),
-                onSubmit = { form ->
-                    form["url"].orEmpty().split(Regex("""[\s,]+""")).filter { Uri.parse(it).host != null }.forEach { vm.addSource(p.id, it) }
-                }, Modifier.fillMaxWidth().padding(top = 6.dp).bringIntoViewRequester(qrSpot),
-                done = stringResource(R.string.set_a_phone_epg_done))
             // #149: the provider's archive can run off from its guide; this moves only the times asked for in catch-up.
 Text(stringResource(R.string.set_a_time_offsets), fontSize = 15.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, color = Color.White, modifier = Modifier.padding(top = 22.dp))
-            OffsetEntryRow(vm, stringResource(R.string.set_a_catchup_offset), stringResource(R.string.set_a_catchup_offset_expl), p.catchUpOffsetMinutes, Modifier.padding(top = 12.dp)) { vm.setCatchUpOffset(p.id, it) }
+            OffsetEntryRow(vm, stringResource(R.string.set_a_catchup_offset), stringResource(R.string.set_a_catchup_offset_expl), p.catchUpOffsetMinutes, (if (panelOnly) Modifier.focusRequester(first) else Modifier).padding(top = 12.dp)) { vm.setCatchUpOffset(p.id, it) }
             // One offset for every source: each has its own, so setting one left the channels matched to the others unchanged.
             if (sources.size > 1) OffsetEntryRow(vm, stringResource(R.string.set_a_time_offset_all), stringResource(R.string.set_a_time_offset_all_expl),
                 sources.map { it.offsetMinutes }.distinct().singleOrNull() ?: 0, Modifier.padding(top = 12.dp)) { vm.setOffsetAll(p.id, it) }
@@ -243,7 +248,7 @@ Text(stringResource(R.string.set_a_time_offsets), fontSize = 15.sp, fontWeight =
                         SwitchRow(stringResource(R.string.set_a_use_source, sourceLabel(s)), stringResource(R.string.set_a_use_source_expl), s.url !in settings.guidesOff) { on -> vm.setGuideOn(s.url, on) }
                     } else {
                         EditRow(stringResource(R.string.set_a_rename), stringResource(R.string.set_a_rename_expl, sourceLabel(s)), null, s.name.orEmpty()) { vm.renameSource(s.id, it) }
-                        SettingRow(stringResource(R.string.set_a_remove_source), if (confirmRemove) stringResource(R.string.set_a_remove_source_confirm) else EpgImporter.logUrl(s.url), null) {
+                        if (!panelOnly) SettingRow(stringResource(R.string.set_a_remove_source), if (confirmRemove) stringResource(R.string.set_a_remove_source_confirm) else EpgImporter.logUrl(s.url), null) {
                             if (confirmRemove) { runCatching { first.requestFocus() }; vm.removeSource(p.id, s.id) } else confirmRemove = true
                         }
                     }
@@ -256,16 +261,33 @@ Text(stringResource(R.string.set_a_time_offsets), fontSize = 15.sp, fontWeight =
 
 /** #162: "Downloading UK1 (2 of 6) · 0:42": the stage, then a stopwatch from the run's start that ticks each second. */
 @Composable
-fun guideProgressText(p: org.imdtv.iptvtv.work.GuideProgress, /** The guide's status line: no guide name, which cut the time off. */ short: Boolean = false): String {
+fun guideProgressText(p: org.imdtv.iptvtv.work.GuideProgress, /** Compact label for the live guide. */ short: Boolean = false): String {
     val now by androidx.compose.runtime.produceState(System.currentTimeMillis(), p.started) {
         while (true) { value = System.currentTimeMillis(); kotlinx.coroutines.delay(1_000) }
     }
-    val stage = if (short && p.stage != org.imdtv.iptvtv.work.GuideStage.MATCHING) stringResource(R.string.live_updating_guide).trim() + " (${p.i}/${p.n})" else when (p.stage) {
+    val stage = if (short && p.stage != org.imdtv.iptvtv.work.GuideStage.MATCHING) {
+        val label = when {
+            p.source == "Xtream" -> "Xtream"
+            p.source.startsWith("Open-source ") -> p.source.removePrefix("Open-source ").take(5)
+            else -> "EPG"
+        }
+        val da = androidx.compose.ui.platform.LocalConfiguration.current.locales[0].language == "da"
+        val action = when {
+            p.stage == org.imdtv.iptvtv.work.GuideStage.SAVING -> if (da) "Behandler" else "Processing"
+            p.downloadedBytes > 0L -> if (da) "Henter" else "Downloading"
+            else -> if (da) "Venter på" else "Waiting for"
+        }
+        "$action $label (${p.i}/${p.n})"
+    } else when (p.stage) {
         org.imdtv.iptvtv.work.GuideStage.DOWNLOADING -> stringResource(R.string.set_a_guide_downloading, p.source, p.i, p.n)
         org.imdtv.iptvtv.work.GuideStage.SAVING -> stringResource(R.string.set_a_guide_saving, p.source, p.i, p.n)
         org.imdtv.iptvtv.work.GuideStage.MATCHING -> stringResource(R.string.set_a_guide_matching)
     }
-    return "$stage · ${stopwatch(now - p.started)}"
+    val transferred = if (p.stage == org.imdtv.iptvtv.work.GuideStage.DOWNLOADING && p.downloadedBytes > 0L) {
+        if (p.downloadedBytes < 1048576) " · ${(p.downloadedBytes / 1024).coerceAtLeast(1)} KB"
+        else " · ${p.downloadedBytes / 1048576} MB"
+    } else ""
+    return "$stage$transferred · ${stopwatch(now - p.started)}"
 }
 
 /** 42 s → "0:42", 1 h 2 min → "1:02:00". */

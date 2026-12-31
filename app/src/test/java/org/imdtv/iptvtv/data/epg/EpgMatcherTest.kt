@@ -34,6 +34,60 @@ class EpgMatcherTest {
 
     @After fun tearDown() { db.close() }
 
+    @Test fun panelReusesSelectedCandidatesOnceAndInvalidatesThemOnChange() = runTest {
+        val src = source(0)
+        val a = channel("a", "Example", "direct")
+        val b = channel("b", "Example")
+        val panel = db.epgDao().sources(p).single()
+        val matcher = EpgMatcher(db, exclusiveGuide = { db.epgDao().source(src) })
+        val shown = db.channelDao().shownIdentitiesForGuide(p)
+        val plan = matcher.panelPlan(panel, shown)
+        val choose = matcher.wanted(p, shown, emptyList(), plan)
+        val rows = listOf("direct" to "Another", "name" to "Example", "unused" to "Other")
+        assertEquals(setOf("direct", "name"), choose(rows))
+        assertEquals(1, plan.candidates.size)
+        val updated = panel.copy(gen = panel.gen + 1)
+        db.epgDao().updateSource(updated)
+        val channels = db.channelDao().shownForGuide(p)
+        assertEquals(true, plan.appliesTo(updated, plan.rules, channels))
+        assertEquals(false, plan.appliesTo(panel, plan.rules, channels))
+        assertEquals(false, plan.appliesTo(updated, plan.rules, channels.drop(1)))
+        assertEquals("name", plan.resolve(channels.single { it.id == a },
+            setOf(org.imdtv.iptvtv.data.db.ProgrammeEntity.key(src, "name")))?.xmltvId)
+        matcher.rematch(p, borrow = false, plan = plan)
+        assertEquals("direct", link(a)?.xmltvId)
+        assertEquals("name", link(b)?.xmltvId)
+        // The next generation must read its own guide, even if the caller still has the old plan.
+        db.epgDao().updateSource(updated.copy(gen = updated.gen + 1))
+        xmltv(src, "new", "Example")
+        matcher.rematch(p, borrow = false, plan = plan)
+        assertEquals("new", link(b)?.xmltvId)
+    }
+
+    @Test fun exclusivePanelWinsEvenWhenOnlyCommunityGuidesWereEnabled() = runTest {
+        val other = source(0)
+        val panel = source(1)
+        xmltv(other, "same", "Example")
+        xmltv(panel, "same", "Example")
+        val id = channel("1", "Example", "same")
+        val matcher = EpgMatcher(db, exclusiveGuide = { db.epgDao().sources(it).single { row -> row.id == panel } })
+        matcher.rematch(p, listOf(GuideKind.OPEN_SOURCE))
+        assertEquals(panel, db.epgDao().link(id)?.sourceId)
+        assertNull(db.epgDao().link(id)?.fillSourceId)
+    }
+
+    @Test fun liveKeysOnlyUsePublishedGenerationAndSelectedSources() = runTest {
+        val a = source(0)
+        val b = source(1)
+        xmltv(a, "live", "Live"); xmltv(a, "old", "Old"); xmltv(b, "other", "Other")
+        fun row(src: Long, id: String, gen: Int, stop: Long) =
+            org.imdtv.iptvtv.data.db.ProgrammeEntity(sourceId = src,
+                epgChannelKey = org.imdtv.iptvtv.data.db.ProgrammeEntity.key(src, id),
+                start = 1L, stop = stop, title = id, desc = null, episodeNum = null, icon = null, gen = gen)
+        db.programmeDao().insertAll(listOf(row(a, "live", 0, 100), row(a, "old", 0, 5), row(a, "old", 1, 200), row(b, "other", 0, 200)))
+        assertEquals(listOf("$a|live"), db.programmeDao().liveKeysForSources(listOf(a), 10))
+    }
+
     private suspend fun source(priority: Int, offset: Int = 0) =
         db.epgDao().insertSource(EpgSourceEntity(providerId = p, url = "http://e/$priority.xml", priority = priority, offsetMinutes = offset))
 
@@ -328,4 +382,61 @@ class EpgMatcherTest {
         assertEquals(EpgLinkEntity(c, own, "cricket.own", manual = false, fillSourceId = open, fillXmltvId = "Sky.Sports.Cricket.uk"), link(c))
         assertEquals(setOf("Sky.Sports.Cricket.uk"), m.wanted(p)(listOf("Sky.Sports.Cricket.uk" to "Sky Sports Cricket", "rai1.it" to "Rai 1"))) // and the import keeps its programmes
     }
+    @Test fun repeatedNamesKeepDistinctIdsAndManualLinksAcrossRefreshes() = runTest {
+        val s = source(0)
+        xmltv(s, "dr1.dk", "DR1")
+        xmltv(s, "dr2.dk", "DR2")
+        val a = channel("a", "DK: DR1 HD", "dr1.dk")
+        val b = channel("b", "DK: DR1 HD", "dr1.dk")
+        val c = channel("c", "DK: DR1 HD", "dr2.dk")
+        val d = channel("d", "DK: DR1 HD", "dr1.dk")
+        db.epgDao().upsertLinks(listOf(EpgLinkEntity(d, s, "dr2.dk", manual = true)))
+        val matcher = EpgMatcher(db)
+        repeat(2) {
+            matcher.rematch(p, borrow = false)
+            assertEquals("dr1.dk", link(a)?.xmltvId)
+            assertEquals("dr1.dk", link(b)?.xmltvId)
+            assertEquals("dr2.dk", link(c)?.xmltvId)
+            assertEquals(EpgLinkEntity(d, s, "dr2.dk", manual = true), link(d))
+        }
+        db.epgDao().deleteChannels(s)
+        xmltv(s, "dr2.dk", "DR2")
+        matcher.rematch(p, borrow = false)
+        assertNull(link(a))
+        assertNull(link(b))
+        assertEquals("dr2.dk", link(c)?.xmltvId)
+        assertEquals(EpgLinkEntity(d, s, "dr2.dk", manual = true), link(d))
+    }
+
+    @Test fun hiddenChannelsAreNotMatchedButCanBeReactivated() = runTest {
+        val a = source(0)
+        xmltv(a, "dr1.dk", "DR1"); xmltv(a, "other.uk", "Other")
+        val dr = channel("1", "DR1", "dr1.dk")
+        val other = channel("2", "Other", "other.uk")
+        val matcher = EpgMatcher(db)
+        assertEquals(2, matcher.rematch(p).matched)
+        db.channelDao().setHidden(other, true)
+        assertEquals(1, matcher.rematch(p).matched)
+        assertNull(link(other))
+        assertEquals("dr1.dk", link(dr)!!.xmltvId)
+        db.channelDao().setHidden(dr, true)
+        assertEquals(emptySet<String>(), matcher.wanted(p)(listOf("dr1.dk" to "DR1", "other.uk" to "Other")))
+        assertEquals(0, matcher.rematch(p).matched)
+        db.channelDao().setHidden(other, false)
+        assertEquals(1, matcher.rematch(p).matched)
+        assertEquals("other.uk", link(other)!!.xmltvId)
+    }
+
+    @Test fun manuallyLinkedHiddenChannelKeepsItsGuideChoice() = runTest {
+        val a = source(0)
+        xmltv(a, "custom.dk", "Custom")
+        val ch = channel("1", "Manual")
+        db.epgDao().upsertLinks(listOf(EpgLinkEntity(ch, a, "custom.dk", manual = true)))
+        db.channelDao().setHidden(ch, true)
+        val matcher = EpgMatcher(db)
+        assertEquals(setOf("custom.dk"), matcher.wanted(p)(listOf("custom.dk" to "Custom", "other.dk" to "Other")))
+        assertEquals(0, matcher.rematch(p).matched)
+        assertEquals(true, link(ch)!!.manual)
+    }
+
 }

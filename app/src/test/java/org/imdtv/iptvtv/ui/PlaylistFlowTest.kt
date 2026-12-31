@@ -20,9 +20,6 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
-import org.imdtv.iptvtv.data.catalogue.PopularCountry
-import org.imdtv.iptvtv.data.catalogue.PopularKind
-import org.imdtv.iptvtv.data.catalogue.PopularPick
 import org.imdtv.iptvtv.data.db.CountryCount
 import org.imdtv.iptvtv.data.repo.SyncStage
 import org.junit.Assert.assertEquals
@@ -48,39 +45,6 @@ class PlaylistFlowTest {
     private fun press(k: Key, times: Int = 1) = repeat(times) { rule.onNode(isFocused()).performKeyInput { pressKey(k) }; rule.waitForIdle() }
     private fun back() { rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }; rule.waitForIdle() }
     private fun focusedOn(text: String) = rule.onNode(isFocused()).assert(hasAnyDescendant(hasText(text)).let { d -> androidx.compose.ui.test.SemanticsMatcher("shows $text") { d.matches(it) || hasText(text).matches(it) } })
-
-    /** Every category, 12 channels each. */
-    private fun picks(country: String, base: Long) = PopularCountry(country, PopularKind.entries.flatMapIndexed { r, k -> (0 until 12).map { PopularPick(base + r * 100 + it, k, "$country $k $it", null) } })
-    private val state = FormState(popular = listOf(picks("GB", 0), picks("DE", 10_000)))
-
-    @Test fun pickThenBackTwiceKeepsThePick() {
-        var done: List<Long>? = null
-        show { FavouritesScreen(state) { done = it } }
-        focusedOn("GB ENTERTAINMENT 0")
-        press(Key.DirectionRight); press(Key.DirectionCenter)
-        press(Key.DirectionLeft); press(Key.DirectionCenter) // picked second, shown first
-        rule.onNodeWithText("Selected: 2").assertIsDisplayed()
-        back(); focusedOn("Continue"); assertEquals(null, done)
-        back(); assertEquals(listOf(0L, 1L), done)
-    }
-
-    @Test fun downReachesEveryRowThenContinueAndUpComesBack() {
-        show { FavouritesScreen(state) {} }
-        PopularKind.entries.drop(1).forEach { press(Key.DirectionDown); focusedOn("GB $it 0") }
-        press(Key.DirectionDown); focusedOn("Continue")
-        press(Key.DirectionUp); focusedOn("GB MUSIC 0")
-        press(Key.DirectionRight, 11); focusedOn("GB MUSIC 11")
-        press(Key.DirectionRight); focusedOn("GB MUSIC 11") // the end stays put
-    }
-
-    @Test fun anotherCountryShowsItsChannels() {
-        show { FavouritesScreen(state) {} }
-        press(Key.DirectionUp); focusedOn("United Kingdom  84")
-        press(Key.DirectionRight); focusedOn("Germany  84"); press(Key.DirectionCenter); focusedOn("Germany  84")
-        press(Key.DirectionDown); rule.onNodeWithText("Entertainment").assertIsDisplayed()
-        press(Key.DirectionCenter); rule.onNodeWithText("Selected: 1").assertIsDisplayed()
-        assertEquals(0, rule.onAllNodesWithText("GB ENTERTAINMENT 0").fetchSemanticsNodes().size)
-    }
 
     private fun loading(s: FormState, left: () -> Unit) {
         rule.mainClock.autoAdvance = false // the spinner and timer never idle
@@ -131,7 +95,7 @@ class PlaylistFlowTest {
         back(); press(Key.DirectionRight, 2); focusedOn("Select None"); press(Key.DirectionCenter)
         rule.onNodeWithText("Choose at least one").assertIsDisplayed()
         press(Key.DirectionLeft, 2); focusedOn("Continue"); press(Key.DirectionCenter); assertEquals(0, calls)
-        back(); assertEquals(1, calls); assertEquals(null, done) // as they were
+        back(); assertEquals(0, calls); assertEquals(null, done) // Back cannot skip an empty selection
     }
 
     @Test fun upFromTheChipsReachesContinue() {
@@ -160,10 +124,30 @@ class PlaylistFlowTest {
         focusedOn("Continue"); rule.onNodeWithText("Match TV Language (English)").assertDoesNotExist()
     }
 
-    @Test fun findingChannelsCanBeSkipped() {
+    @Test fun categoriesCanBeHiddenAndMovedTogetherBeforeSaving() {
+        val rows = (1L..3L).map { id ->
+            org.imdtv.iptvtv.data.db.CategoryEntity(id = id, providerId = 1, kind = org.imdtv.iptvtv.data.model.Kind.LIVE,
+                remoteId = id.toString(), name = "Category $id", sortOrder = id.toInt(), country = "DK")
+        }
+        var result: List<org.imdtv.iptvtv.data.db.CategoryEntity>? = null
+        show { CategorySetupScreen(FormState(setupCategories = rows), { result = it }, {}) }
+        rule.onNodeWithText("Category 2").performClick()
+        rule.onNodeWithText("Sort categories").performClick()
+        rule.onNodeWithText("Category 2").assertDoesNotExist()
+        rule.onNodeWithText("Category 3").performClick()
+        focusedOn("Category 3")
+        press(Key.DirectionLeft)
+        focusedOn("Move to top")
+        press(Key.DirectionCenter)
+        rule.onNodeWithText("Save and continue").performClick()
+        assertEquals(listOf(3L, 1L, 2L), result!!.map { it.id })
+        assertEquals(listOf(2L), result!!.filter { it.hidden }.map { it.id })
+    }
+
+    @Test fun finalSetupCanBeLeftWithoutCancelPrompt() {
         var left = 0
         rule.mainClock.autoAdvance = false
-        show { LoadingScreen(FormState(busy = true, load = LoadState.popular(0), result = org.imdtv.iptvtv.data.repo.SyncResult(0, 1, 0, 0, 0, 0))) { left++ } }
+        show { LoadingScreen(FormState(busy = true, load = LoadState(emptyList()), result = org.imdtv.iptvtv.data.repo.SyncResult(0, 1, 0, 0, 0, 0))) { left++ } }
         rule.mainClock.advanceTimeBy(200)
         focusedOn("Skip"); back(); assertEquals(1, left)
     }

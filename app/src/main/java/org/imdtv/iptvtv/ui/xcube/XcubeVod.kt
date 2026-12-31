@@ -25,7 +25,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.withFrameNanos
@@ -57,6 +57,7 @@ import org.imdtv.iptvtv.ui.vod.Poster
 import org.imdtv.iptvtv.ui.vod.VodItem
 import org.imdtv.iptvtv.ui.vod.detailKey
 import org.imdtv.iptvtv.ui.vod.VodViewModel
+import org.imdtv.iptvtv.ui.vod.rememberDanishVodMetadata
 
 private val CARD_TEXT = Color(0xFF1A3A0E)
 
@@ -64,16 +65,16 @@ private val CARD_TEXT = Color(0xFF1A3A0E)
 @Composable
 /** [onUsePlaylist]: OK on a category of another playlist; switch to that playlist (its grid opens when loaded). */
 fun XcubeVod(vm: VodViewModel, card: XcubeCard, onOpen: (VodItem) -> Unit, onUsePlaylist: (org.imdtv.iptvtv.data.db.CategoryEntity) -> Unit = {}) {
-    val others by vm.otherPlaylists.collectAsState()
-    val expanded by vm.expandedPlaylists.collectAsState()
-    val cats by vm.categories.collectAsState()
-    val selected by vm.gridCategory.collectAsState()
-    val grid by vm.grid.collectAsState()
-    val focused by vm.focused.collectAsState()
-    val details by vm.details.collectAsState()
-    val query by vm.query.collectAsState()
-    val matches by vm.matches.collectAsState()
-    val kind by vm.kind.collectAsState()
+    val others by vm.otherPlaylists.collectAsStateWithLifecycle()
+    val expanded by vm.expandedPlaylists.collectAsStateWithLifecycle()
+    val cats by vm.categories.collectAsStateWithLifecycle()
+    val selected by vm.gridCategory.collectAsStateWithLifecycle()
+    val grid by vm.grid.collectAsStateWithLifecycle()
+    val focused by vm.focused.collectAsStateWithLifecycle()
+    val details by vm.details.collectAsStateWithLifecycle()
+    val query by vm.query.collectAsStateWithLifecycle()
+    val matches by vm.matches.collectAsStateWithLifecycle()
+    val kind by vm.kind.collectAsStateWithLifecycle()
     LaunchedEffect(kind) { vm.warmSearch() }
     val shown = matches ?: grid
     // Start on the first category, also after Movies ↔ Series (setKind clears it); the detail page keeps the one picked.
@@ -83,7 +84,8 @@ fun XcubeVod(vm: VodViewModel, card: XcubeCard, onOpen: (VodItem) -> Unit, onUse
     }
     val item = focused?.takeIf { f -> shown.any { it.id == f.id } } ?: shown.firstOrNull()
     val d = item?.let { details[it.detailKey] }
-    LaunchedEffect(item?.detailKey) { item?.let(vm::loadDetail) }
+    val localized = rememberDanishVodMetadata(vm, item)
+    LaunchedEffect(item?.detailKey) { item?.let { kotlinx.coroutines.delay(500); vm.loadDetail(it) } }
     // Back from the detail page lands on the poster that was opened.
     val restoreId = remember { focused?.id.takeUnless { card.arrivedBySwitch } } // switched to: the card keeps focus
     val restore = remember { FocusRequester() }
@@ -109,7 +111,7 @@ fun XcubeVod(vm: VodViewModel, card: XcubeCard, onOpen: (VodItem) -> Unit, onUse
                         Column {
                             item?.year?.let { Text("$it", fontSize = 14.sp, color = CARD_TEXT) }
                             item?.rating?.takeIf { it > 0 }?.let { Text("★ %.1f".format(it), fontSize = 14.sp, color = CARD_TEXT) }
-                            d?.genre?.let { Text(it, fontSize = 12.sp, color = CARD_TEXT.copy(alpha = .8f), maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                            (localized?.genres ?: d?.genre)?.let { Text(it, fontSize = 12.sp, color = CARD_TEXT.copy(alpha = .8f), maxLines = 2, overflow = TextOverflow.Ellipsis) }
                         }
                     }
                 }
@@ -119,7 +121,7 @@ fun XcubeVod(vm: VodViewModel, card: XcubeCard, onOpen: (VodItem) -> Unit, onUse
                 Box(Modifier.fillMaxWidth().height(118.dp).clip(RoundedCornerShape(8.dp)).background(Color(0x33000000))) {
                     d?.backdrop?.let { AsyncImage(it, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
                 }
-                org.imdtv.iptvtv.ui.ScrollingText(d?.plot.orEmpty(), maxLines = 3, fontSize = 12.sp, lineHeight = 16.sp, color = Color.White, modifier = Modifier.padding(top = 5.dp))
+                org.imdtv.iptvtv.ui.ScrollingText((localized?.overview ?: d?.plot).orEmpty(), maxLines = 3, fontSize = 12.sp, lineHeight = 16.sp, color = Color.White, modifier = Modifier.padding(top = 5.dp))
             }
         }
         Row(Modifier.fillMaxSize().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(18.dp)) {
@@ -148,6 +150,9 @@ fun XcubeVod(vm: VodViewModel, card: XcubeCard, onOpen: (VodItem) -> Unit, onUse
                 horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (matches?.isEmpty() == true) item { Text(stringResource(R.string.vod_no_matches), fontSize = 14.sp, color = Color.White) }
                 items(shown, key = { it.id }) { v ->
+                    if (matches == null && v.id == grid.getOrNull(grid.size - 15)?.id) {
+                        LaunchedEffect(selected?.id, grid.size) { vm.moreGridItems(selected?.id, grid.size) }
+                    }
                     Poster(v, if (v.id == restoreId) Modifier.focusRequester(restore) else Modifier,
                         onFocused = { vm.focused.value = v }, onClick = { onOpen(v) })
                 }

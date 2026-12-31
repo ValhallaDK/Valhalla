@@ -2,6 +2,9 @@ package org.imdtv.iptvtv.data.source
 
 import org.imdtv.iptvtv.R
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import org.imdtv.iptvtv.data.epg.withCancellableResponse
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -42,27 +45,30 @@ class M3uSource(
     override suspend fun skipped(): Int = catalogue().skipped
 
     private suspend fun catalogue(): Catalogue = mutex.withLock {
-        cached ?: build(fetch()).also { cached = it }
+        cached ?: withContext(Dispatchers.Default) { build(fetch()) }.also { cached = it }
     }
 
     private suspend fun fetch(): M3uParseResult = withContext(Dispatchers.IO) {
         val req = Request.Builder().url(url).apply { userAgent?.let { header("User-Agent", it) } }.build()
-        http.newCall(req).execute().use { resp ->
+        val context = currentCoroutineContext()
+        http.newCall(req).withCancellableResponse { resp ->
             if (!resp.isSuccessful) throw UiIOException("Playlist request failed: HTTP ${resp.code} ${resp.message}", R.string.set_b_m3u_request_failed, listOf(resp.code, resp.message))
             // A web page parses as an empty playlist; refuse it instead (wrong address, or a block page on this network).
             if (resp.peekBody(512).string().trimStart('\uFEFF', ' ', '\t', '\r', '\n').startsWith("<")) {
                 android.util.Log.w("M3U", "web page instead of a playlist from ${resp.request.url.host}, server '${resp.header("Server")}'")
                 throw webPage()
             }
-            M3uParser.parse(resp.body!!.byteStream())
+            M3uParser.parse(resp.body!!.byteStream()) { context.ensureActive() }
         }
     }
 
-    private fun build(parsed: M3uParseResult): Catalogue {
+    private suspend fun build(parsed: M3uParseResult): Catalogue {
+        val context = currentCoroutineContext()
         val live = ArrayList<M3uEntry>()
         val movies = ArrayList<M3uEntry>()
         val seriesEps = LinkedHashMap<String, MutableList<M3uEntry>>()
-        for (e in parsed.entries) {
+        for ((i, e) in parsed.entries.withIndex()) {
+            if (i % 256 == 0) context.ensureActive()
             val kind = M3uParser.classify(e)
             if (kind == Kind.LIVE) { live += e; continue }
             val title = showTitle(e, kind)
@@ -73,6 +79,7 @@ class M3uSource(
             }
         }
         val series = seriesEps.mapValues { (id, eps) ->
+            context.ensureActive()
             val first = eps.first()
             val s = Series(
                 remoteId = id,
@@ -107,7 +114,8 @@ class M3uSource(
 
     override suspend fun liveCategories() = categories(catalogue().live, Kind.LIVE)
 
-    override suspend fun liveChannels() = catalogue().live.map {
+    override suspend fun liveChannels() = withContext(Dispatchers.Default) { catalogue().live.map {
+        val catchUp = M3uParser.catchUp(it)
         Channel(
             remoteId = it.key,
             categoryRemoteId = it.attrs["group-title"]?.takeIf(String::isNotBlank),
@@ -117,13 +125,13 @@ class M3uSource(
             tvgId = it.attrs["tvg-id"]?.takeIf(String::isNotBlank),
             streamUrl = it.url,
             drm = it.drm,
-            archiveDays = M3uParser.catchUp(it).first,
-            catchupSource = M3uParser.catchUp(it).second,
+            archiveDays = catchUp.first,
+            catchupSource = catchUp.second,
         )
-    }
+    } }
 
     override suspend fun vodCategories() = categories(catalogue().movies, Kind.MOVIE)
-    override suspend fun movies() = catalogue().movies.map { it.toMovie() }
+    override suspend fun movies() = withContext(Dispatchers.Default) { catalogue().movies.map { it.toMovie() } }
 
     override suspend fun movieDetail(id: String): MovieDetail {
         val e = catalogue().movies.firstOrNull { it.key == id } ?: throw NoSuchElementException("No movie $id")

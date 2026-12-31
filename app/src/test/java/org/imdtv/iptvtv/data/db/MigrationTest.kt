@@ -181,6 +181,21 @@ class MigrationTest {
         }
     }
 
+    @Test fun v35ToV36PreservesConfiguredPlaylists() {
+        helper.createDatabase(DB, 35).use { db ->
+            db.execSQL("INSERT INTO provider (id,name,type,url,streamFormat,epgOverrideUrls,lastSync) VALUES (1,'TV','XTREAM','http://example.test','TS','',123)")
+            db.execSQL("INSERT INTO category (id,providerId,kind,remoteId,name,sortOrder,hidden,locked,pinned) VALUES (1,1,'LIVE','dk','Sport',7,1,0,0)")
+        }
+        helper.runMigrationsAndValidate(DB, 36, true).use { db ->
+            db.query("SELECT name,lastSync,setupPhase FROM provider").use { c ->
+                assertTrue(c.moveToFirst()); assertEquals("TV", c.getString(0)); assertEquals(123L, c.getLong(1)); assertEquals(SETUP_READY, c.getInt(2))
+            }
+            db.query("SELECT hidden,sortOrder FROM category").use { c ->
+                assertTrue(c.moveToFirst()); assertEquals(1, c.getInt(0)); assertEquals(7, c.getInt(1))
+            }
+        }
+    }
+
     @Test fun v33ToV34AddsTheTmdbCache() {
         helper.createDatabase(DB, 33).close()
         helper.runMigrationsAndValidate(DB, 34, true).use { db ->

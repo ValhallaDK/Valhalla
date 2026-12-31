@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_row_radar">Valhalla Radar · Anbefalet til dig</string>
+    <string name="radar_preferences">Radar-interesser (alle fra = automatisk)</string>
+    <string name="radar_preference_expl">Prioritér dette emne i Radar. Anbefalingerne bliver på din enhed.</string>
+    <string name="radar_topic_news">Nyheder</string>
+    <string name="radar_topic_history">Historie</string>
+    <string name="radar_topic_documentary">Dokumentarer</string>
+    <string name="radar_topic_nature">Natur og videnskab</string>
+    <string name="radar_topic_sport">Sport</string>
+    <string name="radar_topic_movies">Film og serier</string>
+    <string name="radar_topic_entertainment">Underholdning</string>
+    <string name="radar_topic_family">Familie</string>
+    <string name="radar_reason_interest">Din interesse</string>
+    <string name="radar_reason_favourite">Favorit</string>
+    <string name="radar_reason_recent">Senest set</string>
+    <string name="radar_reason_similar">Fra dine kanalvaner</string>
+    <string name="radar_reason_discovery">Gå på opdagelse</string>
+    <string name="radar_live">Lige nu</string>
+    <string name="radar_empty">Radar anbefaler programmer, når tv-guiden har programdata.</string>
+    <string name="radar_soon">Starter %1$s</string>
+    <string name="radar_expired">Dette program er slut.</string>
+</resources>

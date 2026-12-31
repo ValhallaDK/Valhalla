@@ -1,6 +1,7 @@
 package org.imdtv.iptvtv.data.epg
 
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.async
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -29,6 +30,31 @@ class EpgImporterTest {
     private val now = Instant.parse("2026-11-08T18:15:00Z").toEpochMilli()
 
     @Before fun setUp() { server.start(); db = inMemoryDb() }
+    @Test fun slowPanelDoesNotBlockAnotherGuideOnTheGuideThread() = kotlinx.coroutines.runBlocking {
+        val panel = source("/xmltv.php")
+        val dk = source("/dk.xml.gz")
+        val release = java.util.concurrent.CountDownLatch(1)
+        val started = java.util.concurrent.CountDownLatch(1)
+        server.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
+            override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest): MockResponse {
+                if (request.path == "/xmltv.php") {
+                    started.countDown()
+                    release.await(15, java.util.concurrent.TimeUnit.SECONDS)
+                }
+                return MockResponse().setBody(generated(2, now))
+            }
+        }
+        val loader = importer()
+        val slow = async(kotlinx.coroutines.Dispatchers.IO) { loader.import(panel, 7, 1) }
+        try {
+            org.junit.Assert.assertTrue(started.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            val count = kotlinx.coroutines.withTimeout(8000) { loader.import(dk, 7, 1) }
+            assertEquals(2, count)
+            org.junit.Assert.assertFalse(slow.isCompleted)
+        } finally { release.countDown() }
+        assertEquals(2, slow.await())
+    }
+
     @After fun tearDown() { db.close(); server.shutdown() }
 
     private suspend fun source(path: String): EpgSourceEntity {
@@ -68,6 +94,28 @@ class EpgImporterTest {
         assertEquals("bbc one hd", names.single { it.displayName == "BBC One HD" }.normalisedName)
     }
 
+    @Test fun setupPrefetchIsConsumedOnceAndFilteredOnImport() = runTest {
+        val src = source("/xmltv.php")
+        val xml = "<tv><channel id='a'/><channel id='b'/>" + prog("a", 0) + prog("b", 0) + "</tv>"
+        server.enqueue(MockResponse().setBody(xml))
+        server.enqueue(MockResponse().setResponseCode(400))
+        val loader = importer()
+        loader.prefetch(src, backgroundScope)
+        assertEquals(1, loader.import(src, 7, 1, wantedForRun = { setOf("b") }))
+        assertEquals(1, server.requestCount)
+        assertEquals(1, db.programmeDao().count())
+    }
+
+    @Test fun lateChannelsRestartFromDiskWithoutPublishingPartialBatches() = runTest {
+        val src = source("/xmltv.php")
+        val xml = "<tv><channel id='a'/>" + prog("a", 0) + "<channel id='b'/>" + prog("b", 0) + prog("c", 0) + "</tv>"
+        server.enqueue(MockResponse().setBody(xml))
+        val count = importer().import(src, 7, 1, batchSize = 1, wantedForRun = { rows -> rows.map { it.first }.toSet() })
+        assertEquals(3, count)
+        assertEquals(3, db.programmeDao().count())
+        assertEquals(1, server.requestCount)
+    }
+
     private fun prog(ch: String, i: Int): String {
         val s = now + i * 60_000L
         return "<programme start=\"${fmt.format(Instant.ofEpochMilli(s))} +0000\" stop=\"${fmt.format(Instant.ofEpochMilli(s + 60_000))} +0000\" channel=\"$ch\"><title>$ch$i</title></programme>"
@@ -88,9 +136,28 @@ class EpgImporterTest {
     }
 
     @Test
-    fun interleavedGuideKeepsEveryChannel() = runTest { // 1.3: EPGenius-style guides lost all but the first channel
+    fun interleavedGuideKeepsOnlySelectedChannels() = runTest { // 1.3: EPGenius-style guides lost all but the first channel
         val xml = "<tv>" + listOf("a", "b", "c").joinToString("") { "<channel id=\"$it\"><display-name>$it</display-name></channel>" + prog(it, 0) } + "</tv>"
-        assertEquals(setOf("a", "b", "c"), importWanted(xml, setOf("a")))
+        assertEquals(setOf("b"), importWanted(xml, setOf("b")))
+    }
+
+    @Test
+    fun xtreamInterleavedGuideStoresOnlyWantedIncludingUndeclaredId() = runTest {
+        val xml = "<tv>" + listOf("a", "b", "c").joinToString("") {
+            "<channel id=\"$it\"><display-name>$it</display-name></channel>" + prog(it, 0)
+        } + prog("unlisted", 0) + "</tv>"
+        server.enqueue(MockResponse().setBody(xml))
+        val src = source("/xmltv.php")
+        val bytes = mutableListOf<Long>()
+        val importer = EpgImporter(db, OkHttpClient(), XmltvParser(), now = { now }, wanted = { { rows ->
+            assertEquals(setOf("a", "b", "c", "unlisted"), rows.map { it.first }.toSet())
+            setOf("b", "unlisted")
+        } })
+        assertEquals(2, importer.import(src, 7, 1, onDownloading = { bytes += it }))
+        assertEquals(2, db.programmeDao().count())
+        assertEquals(listOf("b0"), db.programmeDao().window(listOf(ProgrammeEntity.key(src.id, "b")), 0, Long.MAX_VALUE).map { it.title })
+        assertEquals(listOf("unlisted0"), db.programmeDao().window(listOf(ProgrammeEntity.key(src.id, "unlisted")), 0, Long.MAX_VALUE).map { it.title })
+        assertEquals(xml.toByteArray().size.toLong(), bytes.last())
     }
 
     @Test
@@ -165,6 +232,28 @@ class EpgImporterTest {
         importer().import(src, daysToKeep = 7, pastDays = 1)
         runCatching { importer().import(src, daysToKeep = 7, pastDays = 1) }
         assertEquals(3, db.programmeDao().count())
+    }
+
+    @Test
+    fun emptyGuideCannotEraseUpcomingProgrammes() = runTest {
+        server.enqueue(MockResponse().setBody(Buffer().write(fixture())))
+        server.enqueue(MockResponse().setBody("<tv></tv>"))
+        val src = source("/guide.xml")
+        importer().import(src, 7, 1)
+        val before = db.epgDao().source(src.id)
+        val result = runCatching { importer().import(src, 7, 1) }
+        org.junit.Assert.assertTrue(result.isFailure)
+        assertEquals(before, db.epgDao().source(src.id))
+        assertEquals(3, db.programmeDao().count())
+    }
+
+    @Test
+    fun transientGatewayErrorIsRetried() = runTest {
+        server.enqueue(MockResponse().setResponseCode(503))
+        server.enqueue(MockResponse().setBody(Buffer().write(fixture())))
+        val src = source("/guide.xml")
+        assertEquals(3, importer().import(src, 7, 1))
+        assertEquals(2, server.requestCount)
     }
 
     @Test

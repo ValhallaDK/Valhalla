@@ -16,9 +16,12 @@ import org.imdtv.iptvtv.data.epg.EpgImporter
 import org.imdtv.iptvtv.data.epg.EpgMatcher
 import org.imdtv.iptvtv.data.epg.EpgShareSources
 import org.imdtv.iptvtv.data.epg.XmltvParser
+import org.imdtv.iptvtv.data.epg.withCancellableResponse
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.shareIn
 import org.imdtv.iptvtv.data.repo.CatalogueSync
 import org.imdtv.iptvtv.data.catalogue.tvLanguage
-import org.imdtv.iptvtv.data.catalogue.countriesOfLanguage
 import kotlinx.coroutines.flow.first
 import org.imdtv.iptvtv.data.repo.ProviderRepository
 import org.imdtv.iptvtv.data.logos.LogoRepository
@@ -51,11 +54,18 @@ class AppContainer(context: Context) {
     val json: Json = xtreamJson()
     val onlineSubtitles by lazy { org.imdtv.iptvtv.data.source.OnlineSubtitles(http, appContext.cacheDir) }
     val tmdbClient by lazy { org.imdtv.iptvtv.data.addons.TmdbClient(http) }
+    val danishMetadata by lazy {
+        org.imdtv.iptvtv.data.addons.DanishMetadataRepository(
+            java.io.File(appContext.cacheDir, "tmdb-da-v2"), tmdbClient::danishMetadata, tmdbClient::danishEpisodeOverview)
+    }
     val tmdb by lazy { org.imdtv.iptvtv.data.addons.TmdbRatings(tmdbClient, db.tmdbDao(), titles = db.tmdbTitleDao()) }
     val autoLibrary by lazy {
         org.imdtv.iptvtv.data.addons.AutoLibrary(tmdbClient, db.tmdbTitleDao(),
             rows = { k, ids -> if (k == org.imdtv.iptvtv.data.model.Kind.MOVIE) db.movieDao().titles(ids) else db.seriesDao().titles(ids) },
-            inUse = { k -> providerRepository.activeProviderId.first()?.let { providerRepository.inUse(it, k) } ?: emptyList() },
+            inUse = { k ->
+                val ids = providerRepository.activeProviderId.first()?.let { providerRepository.inUse(it, k) }.orEmpty()
+                if (ids.isEmpty()) emptyList() else db.categoryDao().visibleProviderIds(k, ids)
+            },
             prefs = appContext.getSharedPreferences("auto_library", Context.MODE_PRIVATE))
     }
     val prefs: DataStore<Preferences> by lazy {
@@ -85,7 +95,7 @@ class AppContainer(context: Context) {
     val plexClientId: String by lazy {
         android.provider.Settings.Secure.getString(appContext.contentResolver, android.provider.Settings.Secure.ANDROID_ID) ?: "imd-tv"
     }
-    val plexAuth by lazy { org.imdtv.iptvtv.data.source.PlexAuth(http, json, plexClientId, "IMD TV") }
+    val plexAuth by lazy { org.imdtv.iptvtv.data.source.PlexAuth(http, json, plexClientId, "ValhallaTV") }
     /** Jellyfin's Authorization header without the token; the same device id as Plex. */
     val jellyfinHeader by lazy { org.imdtv.iptvtv.data.source.jellyfinAuthHeader(android.os.Build.MODEL ?: "Android TV", plexClientId, org.imdtv.iptvtv.BuildConfig.VERSION_NAME) }
     val stremioAuth by lazy { org.imdtv.iptvtv.data.source.StremioAuth(http, json) }
@@ -97,6 +107,7 @@ class AppContainer(context: Context) {
 
     val catalogueSync: CatalogueSync by lazy {
         CatalogueSync(db, keepLanguage = { if (settings.settings.first().matchTvLanguage) tvLanguage() else null },
+            onSetupLiveReady = { id -> providerRepository.xtreamGuide(id)?.let { epgImporter.prefetch(it, background) } },
             mergeOptions = { with(settings.settings.first()) { org.imdtv.iptvtv.data.repo.MergeOptions(mergeChannels, mergeAcross, mergeBy == org.imdtv.iptvtv.data.settings.MergeBy.RESOLUTION) } })
     }
     val providerRepository: ProviderRepository by lazy {
@@ -124,15 +135,21 @@ class AppContainer(context: Context) {
     val settings: SettingsRepository by lazy { SettingsRepository(prefs) }
     // After [settings]: started any earlier, it could run before that field is set (a crash at app start).
     init { background.launch { settings.settings.collect { org.imdtv.iptvtv.data.epg.guideWorkHigh = it.updateSpeed == org.imdtv.iptvtv.data.settings.UpdateSpeed.HIGH } } }
+    /** One lightweight Room invalidation subscription shared by all visible guide surfaces.
+     * Do not observe individual programme batches: only published sources and links change the displayed guide. */
+    val guideChanges by lazy {
+        db.epgDao().observeGuideChanges().map { Unit }
+            .shareIn(background, SharingStarted.WhileSubscribed(3000, replayExpirationMillis = 0), replay = 1)
+    }
     val parental by lazy { org.imdtv.iptvtv.data.parental.ParentalGate(settings) }
     val epgImporter: EpgImporter by lazy { EpgImporter(db, iptvHttp, XmltvParser(), wanted = { epgMatcher.wanted(it) }) }
-    val epgMatcher: EpgMatcher by lazy { EpgMatcher(db, settings = { settings.settings.first() }, ownUrls = { providerRepository.playlistGuideUrls(it) }) }
+    val epgMatcher: EpgMatcher by lazy { EpgMatcher(db, settings = { settings.settings.first() }, exclusiveGuide = { providerRepository.xtreamGuide(it) }, ownUrls = { providerRepository.playlistGuideUrls(it) }) }
     val epgShare: EpgShareSources by lazy {
-        // The TV language's countries (user, 2026-11-11): English → UK, US, CA, AU, IE, NZ (~22 MB), not every shown country (~32 MB).
-        EpgShareSources(db, countries = { countriesOfLanguage(tvLanguage()) }) { url ->
+        // Only countries the user selected for live TV; the UI language is independent.
+        EpgShareSources(db, allowProvider = { db.providerDao().get(it)?.type != org.imdtv.iptvtv.data.db.ProviderType.XTREAM }) { url ->
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 org.imdtv.iptvtv.data.epg.retryNetwork(url) {
-                    http.newCall(okhttp3.Request.Builder().url(url).build()).execute().use { r ->
+                    http.newCall(okhttp3.Request.Builder().url(url).build()).withCancellableResponse { r ->
                         if (!r.isSuccessful) throw java.io.IOException("epgshare01: HTTP ${r.code}")
                         r.body!!.string()
                     }

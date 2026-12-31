@@ -238,7 +238,11 @@ class PlayerManager(private val context: Context) {
                 Log.i(TAG, "state ${arrayOf("?", "IDLE", "BUFFERING", "READY", "ENDED")[state]} ${tail(url)}")
                 if (state == Player.STATE_READY) {
                     retries = 0; waiting = false; _errors.tryEmit(null); hlsPlayed = hlsForm != HlsForm.NONE
-                    if (!vod && startedAt > 0 && android.os.SystemClock.elapsedRealtime() - startedAt < QUICK_MS) quickHost = host(url)
+                    if (!vod && startedAt > 0) {
+                        val elapsed = android.os.SystemClock.elapsedRealtime() - startedAt
+                        Log.i(TAG, "live stream ready in ${elapsed} ms")
+                        if (elapsed < QUICK_MS) quickHost = host(url)
+                    }
                     startedAt = 0
                 }
                 _buffering.value = state == Player.STATE_BUFFERING
@@ -262,9 +266,14 @@ class PlayerManager(private val context: Context) {
             override fun onRenderedFirstFrame() {
                 if (attachedAt > 0) Log.i(TAG, "first frame ${android.os.SystemClock.elapsedRealtime() - attachedAt} ms after attach")
                 attachedAt = 0
+                if (firstLiveFrameAt > 0) {
+                    Log.i(TAG, "live first frame in ${android.os.SystemClock.elapsedRealtime() - firstLiveFrameAt} ms")
+                    firstLiveFrameAt = 0L
+                }
             }
         }
     private var attachedAt = 0L
+    private var firstLiveFrameAt = 0L
 
     @androidx.annotation.VisibleForTesting
     internal fun streamError(error: PlaybackException) {
@@ -467,6 +476,7 @@ class PlayerManager(private val context: Context) {
         if (url == this.url && player.playbackState != Player.STATE_IDLE && !shiftChanged) { player.playWhenReady = true; return }
         shiftChanged = false
         if (guarded && guard?.invoke { play(url, userAgent, login, vod, drm, guarded = false, startMs) } == true) return
+        firstLiveFrameAt = if (vod) 0L else android.os.SystemClock.elapsedRealtime()
         startAt = startMs
         handler.removeCallbacks(retry)
         retries = 0; waiting = false
@@ -831,6 +841,7 @@ class PlayerManager(private val context: Context) {
 
     /** A recording: a file here, on the SMB share, or (with [headers]) a Dispatcharr server's http(s) file. */
     fun playRecording(location: String, startMs: Long, headers: Map<String, String> = emptyMap()) {
+        firstLiveFrameAt = 0L
         fallback = null; clipMs = 0; channelDelayMs = null
         handler.removeCallbacks(retry)
         resolving?.cancel()
@@ -940,6 +951,7 @@ class PlayerManager(private val context: Context) {
     fun forgetResume() { resume = null }
 
     fun stop() {
+        firstLiveFrameAt = 0L
         fallback = null; clipMs = 0
         beforeStop()
         closeShift()

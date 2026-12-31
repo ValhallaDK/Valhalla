@@ -4,14 +4,17 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class HomeOrderTest {
-    @Test fun defaultPutsSportThenFavouritesFirst() =
-        assertEquals(listOf("sport", "favourites", "soon", "tonight", "recent", "movies", "series"), homeRowOrder(emptyList()))
+    @Test fun defaultHasOnlyThreeLightweightWidgets() =
+        assertEquals(listOf("sport", "sport_soon", "soon"), homeRowOrder(emptyList()))
 
-    @Test fun savedOrderKeepsUnknownOutAndNewRowsAtTheEnd() =
-        assertEquals(listOf("recent", "movies", "sport", "favourites", "soon", "tonight", "series"), homeRowOrder(listOf("recent", "gone", "movies")))
+    @Test fun savedOrderDropsRetiredHomeRowsAndKeepsUnknownOut() =
+        assertEquals(listOf("soon", "sport", "sport_soon"), homeRowOrder(listOf("recent", "radar", "movies", "soon", "multiview", "favourites", "tonight", "upcoming", "series")))
+
+    @Test fun newSportsRowsStayNextToSportsInExistingOrder() =
+        assertEquals(listOf("soon", "sport", "sport_soon"), homeRowOrder(listOf("favourites", "soon", "sport", "recent")))
 
     @Test fun moveSwapsWithTheRowAtThatPosition() {
-        assertEquals(listOf("recent", "favourites", "soon", "tonight", "sport", "movies", "series"), moveHomeRow(emptyList(), "recent", 0))
-        assertEquals(homeRowOrder(emptyList()), moveHomeRow(emptyList(), "sport", 9))
+        assertEquals(listOf("soon", "sport_soon", "sport"), moveHomeRow(emptyList(), "soon", 0))
+        assertEquals(homeRowOrder(emptyList()), moveHomeRow(emptyList(), "sport", 10))
     }
 }

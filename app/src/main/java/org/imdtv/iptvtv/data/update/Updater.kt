@@ -28,8 +28,8 @@ import org.imdtv.iptvtv.IptvApp
 import java.io.File
 import java.io.IOException
 
-private const val RELEASES = "https://api.github.com/repos/majorleeevil/imd-tv/releases"
-private const val APK_NAME = "imd-tv.apk"
+internal const val RELEASES = "https://api.github.com/repos/ValhallaDK/Valhalla/releases"
+internal const val APK_NAME = "valhallatv.apk"
 private const val CHECK_EVERY_MS = 60 * 60 * 1000L
 private const val LATER_MS = 24 * 60 * 60 * 1000L
 
@@ -50,8 +50,8 @@ fun isNewer(tag: String, current: String): Boolean {
 }
 
 /**
- * One-click updates from GitHub Releases: the latest release's imd-tv.apk goes to Android's installer, which asks
- * the user to confirm (and, the first time, to allow installs from IMD TV). Releases must keep the same signing key.
+ * One-click updates from GitHub Releases: the latest release's valhallatv.apk goes to Android's installer, which asks
+ * the user to confirm (and, the first time, to allow installs from ValhallaTV). Releases must keep the same signing key.
  */
 class Updater(private val context: Context, private val http: OkHttpClient, private val json: Json, private val prefs: DataStore<Preferences>,
               /** Writes a backup and says where (null: nothing to back up), before the download (#195). */ private val backup: suspend () -> String? = { null }) {
@@ -99,7 +99,14 @@ class Updater(private val context: Context, private val http: OkHttpClient, priv
             release("latest")
         } catch (e: Exception) {
             if (e is CancellationException) throw e
-            Log.i("Updater", "Update check failed: $e") // offline or GitHub down: try again next time
+            lastCheck = System.currentTimeMillis() // don't repeat failed checks on every short foreground/background transition
+            if (e is IOException && e.message == "HTTP 404") {
+                // Dev builds can belong to a public repository with no published releases.
+                available.value = null
+                Log.i("Updater", "No published update available")
+                return@withContext true
+            }
+            Log.i("Updater", "Update check failed: ${e.javaClass.simpleName}")
             return@withContext false
         }
         lastCheck = System.currentTimeMillis()
@@ -142,6 +149,10 @@ class Updater(private val context: Context, private val http: OkHttpClient, priv
                         if (total > 0) progress.value = context.getString(R.string.set_b_downloading_pct, (done * 100 / total).toInt())
                     }
                 } }
+            }
+            // The updater must never launch an installer for a different application.
+            if (context.packageManager.getPackageArchiveInfo(file.absolutePath, 0)?.packageName != context.packageName) {
+                throw IOException("The downloaded APK is not a ValhallaTV update")
             }
             progress.value = context.getString(R.string.set_b_installing)
             val installer = context.packageManager.packageInstaller

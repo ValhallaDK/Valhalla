@@ -94,12 +94,12 @@ fun CountriesScreen(state: FormState, onDone: (shown: Set<String?>?, matchTv: Bo
     val sorted = remember { countries.sortedByDescending { it.channels } }
     val names = remember(locale) { languages.associate { it.language to if (it.language == "Other") other else languageName(it.language, locale) } }
     val tv = remember { countries.map { it.country }.filterTo(HashSet()) { matchesLanguage(it, tvLanguage()) } as Set<String?> }
-    var matched by remember { mutableStateOf(false) }
+    var matched by remember { mutableStateOf(state.setupMatchLanguage) }
     val first = remember { FocusRequester() }
     val next = remember { FocusRequester() }
     var onNext by remember { mutableStateOf(false) }
     // Chips changed since: no longer the TV's language.
-    fun done() = onDone(selected.ifEmpty { null }, matched && selected == tv)
+    fun done() { if (selected.isNotEmpty()) onDone(selected, matched && selected == tv) }
     LaunchedEffect(Unit) { withFrameNanos { }; runCatching { (if (tv.isEmpty()) next else first).requestFocus() } }
     BackHandler { if (onNext) done() else runCatching { next.requestFocus() } }
 

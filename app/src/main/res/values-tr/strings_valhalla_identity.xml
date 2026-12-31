@@ -1,0 +1,7 @@
+<resources>
+    <string name="category_country_priority">Öncelikli ülke %1$d</string>
+    <string name="category_country_priority_expl">Canlı TV\'de bu ülkenin kategorilerini önce göster. Favoriler ve kendi kategorilerin yerlerini korur.</string>
+    <string name="category_country_priority_more">Diğer kategorilerin önüne başka bir ülke seç.</string>
+    <string name="valhalla_danish_tv">DANİMARKA TV APP</string>
+    <string name="valhalla_fork_about">GPL-3.0 ile dağıtılan IMD TV\'nin Danimarka devamı.</string>
+</resources>

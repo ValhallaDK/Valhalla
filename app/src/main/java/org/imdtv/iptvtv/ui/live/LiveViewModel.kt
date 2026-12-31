@@ -27,6 +27,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.distinctUntilChangedBy
@@ -37,8 +38,10 @@ import org.imdtv.iptvtv.data.parental.parentalLocked
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
@@ -73,14 +76,31 @@ data class RailCategory(val category: CategoryEntity, val count: Int)
 /** Where the guide list was scrolled when it was left, so coming back from full screen doesn't move it. */
 data class GuidePos(val channelId: Long?, val index: Int, val offset: Int)
 
+/** Three 64-row pages cover the visible grid and a generous buffer for fast D-pad scrolling. */
+internal const val GUIDE_CHANNEL_PAGE = 64
+internal fun <T> guideViewportChannels(channels: List<T>, page: Int?): List<T> {
+    if (page == null || channels.size <= 3 * GUIDE_CHANNEL_PAGE) return channels
+    val current = page.coerceIn(0, channels.lastIndex / GUIDE_CHANNEL_PAGE)
+    val from = ((current - 1).coerceAtLeast(0)) * GUIDE_CHANNEL_PAGE
+    val to = ((current + 2) * GUIDE_CHANNEL_PAGE).coerceAtMost(channels.size)
+    return channels.subList(from, to)
+}
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class LiveViewModel(app: Application) : AndroidViewModel(app) {
     private val c = (app as IptvApp).container
-    private val guide = GuideRepository(c.db) { ch ->
-        val s = c.settings.settings.first() // not the properties below: this can run while the view model is still being built
-        val name = ch.displayName(org.imdtv.iptvtv.data.catalogue.channelStrip(c.db.providerDao().get(ch.providerId)?.nameStrip, s.removeNameSymbols, s.capitaliseNames))
-        if (nameGuideKey(ch) in s.nameGuideChannels) nameGuideTitle(name) else if (s.nameGuideAuto) eventTitle(name) else null
-    }
+    private val guide = GuideRepository(c.db, nameGuideBatch = { missing ->
+        val s = c.settings.settings.first() // once per loaded window, not per channel
+        val candidates = missing.filter { s.nameGuideAuto || nameGuideKey(it) in s.nameGuideChannels }
+        val strips = candidates.map { it.providerId }.distinct().associateWith { id ->
+            org.imdtv.iptvtv.data.catalogue.channelStrip(c.db.providerDao().get(id)?.nameStrip, s.removeNameSymbols, s.capitaliseNames)
+        }
+        candidates.mapNotNull { ch ->
+            val name = ch.displayName(strips.getValue(ch.providerId))
+            val title = if (nameGuideKey(ch) in s.nameGuideChannels) nameGuideTitle(name) else eventTitle(name)
+            title?.let { ch.id to it }
+        }.toMap()
+    })
     private val railRepo = RailRepository(c.db, c.settings.settings.map { it.favouritesPerPlaylist }.distinctUntilChanged())
     val player get() = c.playerManager
 
@@ -112,11 +132,13 @@ class LiveViewModel(app: Application) : AndroidViewModel(app) {
     private val autoGenres: kotlinx.coroutines.flow.Flow<List<RailItem>?> = combine(providerId, c.settings.settings.map { it.autoGuideCountry.takeIf { _ -> it.autoGuide } }.distinctUntilChanged(), ::Pair)
         .flatMapLatest { (p, country) -> if (country == null) flowOf(null) else railRepo.autoGuide(p, country) }
 
-    val rail: StateFlow<List<RailItem>?> = combine(globalGroupsOf(providerId).flatMapLatest { (p, g) -> railRepo.rail(p, g) }, autoGenres, c.settings.settings.map { listOf(it.showRecent, it.catchUpOn, it.categoriesAz, it.genreGroups, it.showCatchUpCategory || it.theme == org.imdtv.iptvtv.data.settings.ThemeId.CELESTIAL_Q) }.distinctUntilChanged()) { r, auto, (recent, catchUp, az, genres, catchUpEntry) ->
+    val rail: StateFlow<List<RailItem>?> = combine(globalGroupsOf(providerId).flatMapLatest { (p, g) -> railRepo.rail(p, g) }, autoGenres, c.settings.settings.map { listOf(it.showRecent, it.catchUpOn, it.categoriesAz, it.genreGroups, it.showCatchUpCategory || it.theme == org.imdtv.iptvtv.data.settings.ThemeId.CELESTIAL_Q) to it.categoryCountryPriority }.distinctUntilChanged()) { r, auto, (flags, countryPriority) ->
+        val (recent, catchUp, az, genres, catchUpEntry) = flags
         r.filter { (recent || it.entry != RailEntry.Recent) && (catchUp && catchUpEntry || it.entry != RailEntry.CatchUp) }
-            .let { if (az) org.imdtv.iptvtv.data.repo.providerCategoriesAz(it) else it }
+            .let { org.imdtv.iptvtv.data.repo.providerCategoriesOrdered(it, countryPriority, az) }
             .let { if (auto != null) org.imdtv.iptvtv.data.repo.withAutoGenres(it, auto) else if (genres) org.imdtv.iptvtv.data.repo.withGenres(it) else it }
     }
+        .flowOn(kotlinx.coroutines.Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     val entry = MutableStateFlow<RailEntry?>(null)
@@ -125,8 +147,8 @@ class LiveViewModel(app: Application) : AndroidViewModel(app) {
     val hasChannels: StateFlow<Boolean> = providerId.flatMapLatest { c.db.channelDao().anyIn(it) }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), true)
     /** The rail's sections for the other playlists (Live on), and which are opened (this session only). */
     val otherPlaylists: StateFlow<List<org.imdtv.iptvtv.data.repo.OtherPlaylist>> =
-        combine(org.imdtv.iptvtv.data.repo.otherPlaylists(c.db, c.providerRepository.activeProviderId, flowOf(Kind.LIVE), c.settings.settings.map { it.playlistOrder }.distinctUntilChanged()), c.settings.settings.map { it.categoriesAz }.distinctUntilChanged()) { o, az ->
-            if (az) o.map { p -> p.copy(categories = p.categories.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.first.name })) } else o
+        combine(org.imdtv.iptvtv.data.repo.otherPlaylists(c.db, c.providerRepository.activeProviderId, flowOf(Kind.LIVE), c.settings.settings.map { it.playlistOrder }.distinctUntilChanged()), c.settings.settings.map { it.categoriesAz to it.categoryCountryPriority }.distinctUntilChanged()) { o, (az, countryPriority) ->
+            o.map { p -> p.copy(categories = org.imdtv.iptvtv.data.repo.sortLiveCategories(p.categories, countryPriority, az) { it.first }) }
         }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList()) // only while a rail shows: counts re-run on every sync write
     val expandedPlaylists = MutableStateFlow<Set<Long>>(emptySet())
@@ -156,10 +178,12 @@ class LiveViewModel(app: Application) : AndroidViewModel(app) {
         .distinctUntilChangedBy { (p, e, by) -> Triple(p, e?.key, by) }
         .flatMapLatest { (p, e, by) ->
             if (e == null) flowOf(null to emptyList())
-            else combine(railRepo.channels(p, e), hideHeaders, strip) { list, hide, s ->
-                e.key to ChannelSort.sorted(if (hide) list.filterNot { isHeaderChannel(it.name) } else list, by, s)
+            else combine(railRepo.channels(p, e).distinctUntilChanged().conflate(), hideHeaders, strip) { list, hide, s ->
+                val shown = (if (hide) list.filterNot { isHeaderChannel(it.name) } else list).distinctBy { it.id }
+                e.key to ChannelSort.sorted(shown, by, s)
             }
         }
+        .flowOn(kotlinx.coroutines.Dispatchers.Default) // filtering and sorting a very large category must not block focus/scroll
         .stateIn(viewModelScope, SharingStarted.Eagerly, null to emptyList())
 
     /** For the Sort by menu: how [e] is sorted, following changes. */
@@ -190,15 +214,29 @@ class LiveViewModel(app: Application) : AndroidViewModel(app) {
     val inPast = MutableStateFlow(false)
 
 
+    // The lazy grid reports its current page. Other specialised screens keep their existing full window.
+    private val guidePage = MutableStateFlow<Int?>(null)
+    internal fun setGuideViewport(page: Int?) { guidePage.value = page }
+
     val programmes: StateFlow<Map<Long, List<GuideProgramme>>> =
-        combine(channels, windowStart, c.db.epgDao().observeGuideVersion(), guideBump, inPast) { ch, w, _, _, past -> Triple(ch, w, past) } // reload after an EPG import
-        .mapLatest { (ch, w, past) ->
+        combine(channels, windowStart, c.guideChanges, guideBump, inPast) { ch, w, _, _, past -> Triple(ch, w, past) }
+        .combine(guidePage) { request, page -> request to page }
+        .mapLatest { (request, page) ->
+            val (ch, w, past) = request
             if (provider.value == null) return@mapLatest emptyMap()
-            // In the past, Left needs the programme before the window too.
+            // Give the newly opened grid a moment to report its page instead of querying a huge category twice.
+            if (page == null && ch.size > 3 * GUIDE_CHANNEL_PAGE) delay(100)
             val from = minOf(w, System.currentTimeMillis()) - if (past) 6 * 3_600_000L else 0
-            guide.programmes(ch, from, w + WINDOW)
+            try {
+                guide.programmes(guideViewportChannels(ch, page), from, w + WINDOW)
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) {
+                android.util.Log.e("ValhallaGuide", "Local guide window failed", e)
+                emptyMap()
+            }
         }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+        .flowOn(kotlinx.coroutines.Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(3_000, replayExpirationMillis = 30_000), emptyMap())
 
     val focused = MutableStateFlow<ChannelEntity?>(null)
 
@@ -277,16 +315,6 @@ class LiveViewModel(app: Application) : AndroidViewModel(app) {
     var xmb by androidx.compose.runtime.mutableStateOf(org.imdtv.iptvtv.ui.xmb.XmbState())
     /** Gamestation has opened at the playing channel once (or the user moved first). */
     var xmbRestored = false
-
-    // The channel search index (2 s on a Chromecast for 47k names) builds in the background once the guide is up, so the
-    // first SportsHub lookup or search doesn't wait for it.
-    init {
-        viewModelScope.launch {
-            val p = provider.filterNotNull().first()
-            kotlinx.coroutines.delay(4_000)
-            c.search.warm(p.id, strip.value, listOf(org.imdtv.iptvtv.data.model.Kind.LIVE))
-        }
-    }
 
     init {
         viewModelScope.launch {
@@ -463,8 +491,8 @@ class LiveViewModel(app: Application) : AndroidViewModel(app) {
     private var previewJob: kotlinx.coroutines.Job? = null
 
     /** Parental controls: whether [ch] showing [on] needs the PIN (its category is locked, or [on] is rated at the limit or above). */
-    private suspend fun lockedNow(ch: ChannelEntity, on: GuideProgramme?): Boolean {
-        val s = c.settings.settings.first() // not settings.value: at app start it still holds the defaults (parental off)
+    private suspend fun lockedNow(ch: ChannelEntity, on: GuideProgramme?, currentSettings: AppSettings? = null): Boolean {
+        val s = currentSettings ?: c.settings.settings.first() // not settings.value: at app start it still holds the defaults (parental off)
         if (!s.parentalOn) return false
         return s.parentalLocked(ch.parentalLock || ch.categoryId?.let { c.db.categoryDao().get(it) }?.parentalLock == true, on?.ageRating)
     }
@@ -485,20 +513,22 @@ class LiveViewModel(app: Application) : AndroidViewModel(app) {
      *  so zapping and the next Back use it. */
     fun toPlayingList(ch: ChannelEntity) {
         val entries = rail.value?.map { it.entry } ?: return
-        if (ch.id in channels.value.map { it.id }) return
+        if (channels.value.any { it.id == ch.id }) return
         (entries.find { it.key == previewedKey } ?: entries.find { it is RailEntry.Provider && it.category.id == ch.categoryId })?.let { select(it) }
     }
 
     /** [toPlayingList]'s key for [watched]. */
-    fun playingListKey(ch: ChannelEntity): String? = if (ch.id in channels.value.map { it.id }) ownListKey(ch) else previewedKey
+    fun playingListKey(ch: ChannelEntity): String? = if (channels.value.any { it.id == ch.id }) ownListKey(ch) else previewedKey
 
     fun preview(ch: ChannelEntity, ask: Boolean = true, key: String? = ownListKey(ch), source: ChannelEntity? = null) {
         previewed.value = ch
         previewedKey = key
         previewJob?.cancel() // a latency check for the channel scrolled past stops here
         previewJob = viewModelScope.launch {
-            val on = if (c.settings.settings.first().parentalOn) onNow(ch) else null
-            val locked = lockedNow(ch, on)
+            val started = android.os.SystemClock.elapsedRealtime()
+            val s = c.settings.settings.first()
+            val on = if (s.parentalOn) onNow(ch) else null
+            val locked = lockedNow(ch, on, s)
             val until = on?.stop ?: (System.currentTimeMillis() + 3_600_000L)
             if (!c.parental.allow(locked, "c${ch.id}", until, ask = false)) {
                 // Not unlocked yet: stop first, so the locked channel (still playing after the app reopens on it) isn't seen behind the PIN dialog.
@@ -513,12 +543,16 @@ class LiveViewModel(app: Application) : AndroidViewModel(app) {
             // The playlist's login fills the link. At app start (last channel) it may not have loaded yet, and a link
             // without it is refused (401) on every retry. Loaded (every other time), this doesn't suspend.
             // Another playlist's channel (Favourites span playlists): its own login, from the database.
-            val p = if (ch.providerId == c.providerRepository.activeProviderId.first()) provider.first { it?.id == ch.providerId }!!
-                else c.db.providerDao().get(ch.providerId) ?: return@launch
+            val p = provider.value?.takeIf { it.id == ch.providerId }
+                ?: c.db.providerDao().get(ch.providerId) ?: return@launch
             // Merged channels play their best source (Settings › Channels › Merge by); others play themselves at once.
             val src = source ?: if (ch.mergeHead) org.imdtv.iptvtv.data.repo.ChannelMerge.pick(c.db, c.iptvHttp, ch,
-                settings.value.mergeBy, p.userAgent, p.login()) else ch
-            if (previewed.value?.id == ch.id) { previewedUrl.value = src.streamUrl; playingSource = src.id; player.play(src.streamUrl, p.userAgent, p.login(), drm = src.drm(), channelAudioDelayMs = channelAudioDelay(ch)) }
+                s.mergeBy, p.userAgent, p.login()) else ch
+            if (previewed.value?.id == ch.id) {
+                android.util.Log.i("ValhallaTune", "Channel preparation: ${android.os.SystemClock.elapsedRealtime() - started} ms (merged=${ch.mergeHead})")
+                previewedUrl.value = src.streamUrl; playingSource = src.id
+                player.play(src.streamUrl, p.userAgent, p.login(), drm = src.drm(), channelAudioDelayMs = channelAudioDelay(ch))
+            }
             saveLast(ch, key)
         }
     }
@@ -578,30 +612,70 @@ class LiveViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Now and next for the overlay's Recents cards, which may be outside the selected category. */
     val recentProgrammes: StateFlow<Map<Long, List<GuideProgramme>>> =
-        combine(recents, now, c.db.epgDao().observeGuideVersion()) { r, n, _ -> r to n }
+        combine(recents, now, c.guideChanges) { r, n, _ -> r to n }
             .mapLatest { (r, n) -> guide.programmes(r, n, n + 12 * 3_600_000L) } // now and next
-            .stateIn(viewModelScope, SharingStarted.Eagerly, emptyMap())
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap()) // not while browsing the guide alone
 
     /** Home: the favourite live channels of the active playlist. */
     val favouriteChannels: StateFlow<List<ChannelEntity>> = providerId.flatMapLatest { railRepo.channels(it, org.imdtv.iptvtv.data.repo.RailEntry.Favourites) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    /** Radar is active only on Home, after the first frames. Recheck local EPG every five minutes or on guide/settings changes. */
+    val homeRadar: StateFlow<org.imdtv.iptvtv.data.repo.RadarFeed> = provider.map { it?.id }.distinctUntilChanged().flatMapLatest { id ->
+        if (id == null) flowOf(org.imdtv.iptvtv.data.repo.RadarFeed(ready = true))
+        else combine(
+            c.settings.settings.map { org.imdtv.iptvtv.data.repo.RadarOptions.from(it) }.distinctUntilChanged(),
+            now.map { it / 300_000L }.distinctUntilChanged(),
+            favouriteChannels.map { rows -> rows.filter { it.providerId == id }.map { it.id }.toSet() }.distinctUntilChanged(),
+            recents.map { rows -> rows.filter { it.providerId == id }.map { it.id } }.distinctUntilChanged(),
+            c.guideChanges,
+        ) { opts, _, favs, recent, _ -> Triple(opts, favs, recent) }
+            .mapLatest { (opts, favs, recent) ->
+                if (!opts.enabled) org.imdtv.iptvtv.data.repo.RadarFeed(ready = true) else {
+                    delay(900)
+                    val picks = try {
+                        org.imdtv.iptvtv.data.repo.RadarRepository(c.db).recommendations(id, System.currentTimeMillis(), favs, recent, opts)
+                    } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                      catch (e: Exception) { android.util.Log.w("ValhallaRadar", "Local recommendations unavailable", e); emptyList() }
+                    org.imdtv.iptvtv.data.repo.RadarFeed(picks, ready = true)
+                }
+            }.onStart { emit(org.imdtv.iptvtv.data.repo.RadarFeed()) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(stopTimeoutMillis = 0, replayExpirationMillis = 0), org.imdtv.iptvtv.data.repo.RadarFeed())
+
+    /** Home's Danish and sport starters: revise a bounded local EPG pool when its data or settings change, at most every five minutes. */
+    internal val homeTvSchedule: StateFlow<org.imdtv.iptvtv.data.repo.HomeTvSchedule> = providerId.flatMapLatest { id ->
+        c.settings.settings.map { org.imdtv.iptvtv.data.repo.HomeTvScheduleOptions.from(it) }
+            .distinctUntilChanged().flatMapLatest { opts ->
+                if (!opts.enabled) kotlinx.coroutines.flow.flowOf(org.imdtv.iptvtv.data.repo.HomeTvSchedule(ready = true))
+                else combine(
+                    c.db.channelDao().observeHomeScheduleRows(id).distinctUntilChanged(),
+                    now.map { it / 300_000L }.distinctUntilChanged(),
+                    c.guideChanges,
+                ) { rows, _, _ -> rows }.mapLatest { rows ->
+                    delay(500)
+                    try {
+                        org.imdtv.iptvtv.data.repo.HomeTvScheduleRepository(c.db).load(rows, opts, System.currentTimeMillis())
+                    } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                      catch (e: Exception) { android.util.Log.w("ValhallaHome", "Local schedule unavailable; retaining previous rows", e); null }
+                }.filterNotNull()
+            }.flowOn(kotlinx.coroutines.Dispatchers.Default).onStart { emit(org.imdtv.iptvtv.data.repo.HomeTvSchedule()) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(stopTimeoutMillis = 5_000, replayExpirationMillis = 0), org.imdtv.iptvtv.data.repo.HomeTvSchedule())
+
     /** Home › Sport On Now: the channels of the active playlist's visible live categories named like "Sport" (as the naijaping fork). */
-    // Eagerly, from app start: worked out only when Home opened, a cold start showed Home before its sport row (user, 18 Dec).
+    // The shared Home schedule now provides both live and upcoming sport. Keep the legacy flow lazy for other callers.
     val homeSportChannels: StateFlow<List<ChannelEntity>> = providerId.mapLatest { p -> p?.let { c.db.channelDao().sportChannels(it, 300) }.orEmpty() }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
     /** What's on now on [homeSportChannels] (a minute's window: 300 channels' 12 hours took ~2.5 s); null until first worked out. */
     val homeSportNow: StateFlow<Map<Long, List<GuideProgramme>>?> =
-        combine(homeSportChannels, now, c.db.epgDao().observeGuideVersion()) { l, n, _ -> l to n }
+        combine(homeSportChannels, now, c.guideChanges) { l, n, _ -> l to n }
             .mapLatest { (list, n) -> guide.programmes(list, n, n + 60_000L) }
-            .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
-    /** Home: now and next for its favourite and recent channels, refreshed with the guide. */
+    /** Home only needs the playing channel's current programme; all widget EPG data is shared above. */
     val homeProgrammes: StateFlow<Map<Long, List<GuideProgramme>>> =
-        combine(recents, favouriteChannels, now, c.db.epgDao().observeGuideVersion()) { r, f, n, _ -> (f + r).distinctBy { it.id } to n }
-            .mapLatest { (list, n) -> guide.programmes(list, n, n + 12 * 3_600_000L)
-                // For Send logs: whether the guide gives Home's cards pictures (user, 18 Dec: none showed).
-                .also { m -> m.values.mapNotNull { l -> l.firstOrNull { it.start <= n && n < it.stop } }.let { on -> android.util.Log.i("Home", "${list.size} channels, ${on.size} on now, ${on.count { it.icon != null }} with a picture") } } }
+        combine(previewed, now, c.guideChanges) { ch, n, _ -> ch to n }
+            .mapLatest { (ch, n) -> if (ch == null) emptyMap() else guide.programmes(listOf(ch), n, n + 1) }
+            .flowOn(kotlinx.coroutines.Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
     /** Multi-Watch's channel panel: any rail entry's channels, without touching the guide's own selection. */
@@ -620,8 +694,9 @@ class LiveViewModel(app: Application) : AndroidViewModel(app) {
     fun zapBy(delta: Int) {
         if (listing.value.first != entry.value?.key) return // a just-switched category's list hasn't loaded: don't zap in the old one
         val list = channels.value
-        val id = zap(list.map { it.id }, focused.value?.id ?: return, delta) ?: return
-        val ch = list.first { it.id == id }
+        val current = focused.value?.id ?: return
+        val index = zapIndex(list.size, list.indexOfFirst { it.id == current }, delta) ?: return
+        val ch = list[index]
         if (ch.id == focused.value?.id) return // a category of one zaps to itself
         zapTo(ch)
     }
@@ -685,7 +760,7 @@ class LiveViewModel(app: Application) : AndroidViewModel(app) {
             if (ch == null) { typed.value = getApplication<Application>().getString(R.string.live_no_channel, n); delay(1_500); typed.value = ""; return@launch }
             typed.value = ""
             if (typedFullScreen) {
-                if (ch.id != focused.value?.id) if (ch.id in channels.value.map { it.id }) zapTo(ch) else switchTo(ch)
+                if (ch.id != focused.value?.id) if (channels.value.any { it.id == ch.id }) zapTo(ch) else switchTo(ch)
             } else {
                 selectCategoryOf(ch)
                 focused.value = ch
@@ -695,7 +770,7 @@ class LiveViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun selectCategoryOf(ch: ChannelEntity) {
-        if (ch.id in channels.value.map { it.id }) return
+        if (channels.value.any { it.id == ch.id }) return
         rail.value?.map { it.entry }?.find { it is RailEntry.Provider && it.category.id == ch.categoryId }?.let { select(it) }
     }
 
@@ -956,7 +1031,7 @@ class LiveViewModel(app: Application) : AndroidViewModel(app) {
 
     fun stopRecording(id: Long) = c.recordings.stop(id)
 
-    fun hide(ch: ChannelEntity) { viewModelScope.launch { c.db.channelDao().setHidden(ch.id, true) } }
+    fun hide(ch: ChannelEntity) { viewModelScope.launch { c.db.channelDao().setHidden(ch.id, true); org.imdtv.iptvtv.work.EpgRefreshWorker.visibilityChanged(getApplication()) } }
 
     /** Long OK › Merge channel, then OK on [into]: [src] becomes one of [into]'s sources. */
     fun merge(src: ChannelEntity, into: ChannelEntity) { viewModelScope.launch { org.imdtv.iptvtv.data.repo.ChannelMerge.merge(c.db, src, into) } }
@@ -968,7 +1043,7 @@ class LiveViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Empty = the provider's name again. */
     fun renameCategory(cat: CategoryEntity, name: String) { viewModelScope.launch { c.db.categoryDao().setCustomName(cat.id, name.trim().ifEmpty { null }) } }
-    fun hideCategory(cat: CategoryEntity) { viewModelScope.launch { c.db.categoryDao().setHidden(cat.id, true) } }
+    fun hideCategory(cat: CategoryEntity) { viewModelScope.launch { c.db.categoryDao().setHidden(cat.id, true); org.imdtv.iptvtv.work.EpgRefreshWorker.visibilityChanged(getApplication()) } }
 
     /** Moves [delta] places among the categories the rail shows, so a step never vanishes behind a hidden one. */
     private val moveLock = kotlinx.coroutines.sync.Mutex()

@@ -11,6 +11,8 @@ class GuideProgressTest {
         val d = workDataOf("stage" to "SAVING", "source" to "UK1", "i" to 2, "n" to 6, "started" to 1000L)
         assertEquals(GuideProgress(GuideStage.SAVING, "UK1", 2, 6, 1000L), EpgRefreshWorker.progressOf(d))
         assertNull(EpgRefreshWorker.progressOf(workDataOf()))
+        val downloading = workDataOf("stage" to "DOWNLOADING", "bytes" to 10_000_000L)
+        assertEquals(10_000_000L, EpgRefreshWorker.progressOf(downloading)?.downloadedBytes)
     }
 
     @Test fun stopwatchFormats() {

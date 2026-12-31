@@ -1,0 +1,7 @@
+<resources>
+    <string name="category_country_priority">Țară prioritară %1$d</string>
+    <string name="category_country_priority_expl">Afișează mai întâi categoriile acestei țări în TV live. Favoritele și categoriile proprii își păstrează poziția.</string>
+    <string name="category_country_priority_more">Alege altă țară înaintea celorlalte categorii.</string>
+    <string name="valhalla_danish_tv">APLICAȚIE TV DANEZĂ</string>
+    <string name="valhalla_fork_about">Continuare daneză a IMD TV, distribuită sub GPL-3.0.</string>
+</resources>

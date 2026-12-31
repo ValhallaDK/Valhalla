@@ -3,9 +3,17 @@ package org.imdtv.iptvtv.data.settings
 import androidx.annotation.StringRes
 import org.imdtv.iptvtv.R
 
-/** Layout themes (spec §6A); each sub-stage appends its entry, so the drop-down lists only built themes. */
-enum class ThemeId(val label: String, @StringRes val labelRes: Int) {
-    // List order (user, 15 Dec): Celestial Q under Celestial Glass, Teletext under TV Friend. Stored by name, so reordering is safe.
+/** Theme ids are stored by name. Retired layouts stay internal for compatibility; the picker offers only [selectable]. */
+enum class ThemeId(val label: String, @StringRes val labelRes: Int, val isViking: Boolean = false) {
+    VALHALLA_GOLD("Valhalla Gold", R.string.theme_valhalla_gold, isViking = true),
+    NORDIC_FROST("Nordic Frost", R.string.theme_nordic_frost, isViking = true),
+    RAGNAROK("Ragnarök", R.string.theme_ragnarok, isViking = true),
+    BIFROST("Bifröst", R.string.theme_bifrost, isViking = true),
+    ODINS_SHADOW("Odin’s Shadow", R.string.theme_odins_shadow, isViking = true),
+    DANISH_HERITAGE("Danish Heritage", R.string.theme_danish_heritage, isViking = true),
+    // Historical ids retained for old code and backups; never shown in the theme picker.
+    VALHALLA_NORDIC("Valhalla Nordic", R.string.theme_valhalla_nordic),
+    VALHALLA_SIGNATURE("Valhalla Signature", R.string.theme_valhalla_signature),
     CELESTIAL_GLASS("Celestial Glass", R.string.set_a_theme_celestial_glass), CELESTIAL_Q("Celestial Q", R.string.set_a_theme_celestial_q),
     CELESTIAL_PLUS("Celestial +", R.string.set_a_theme_celestial_plus),
     CELESTIAL_RETRO("Celestial Retro", R.string.set_a_theme_celestial_retro), TV_FRIEND("TV Friend", R.string.set_a_theme_tv_friend),
@@ -13,14 +21,22 @@ enum class ThemeId(val label: String, @StringRes val labelRes: Int) {
     LIQUID_GLASS("Liquid Glass", R.string.set_a_theme_liquid_glass),
     XCUBE_180("Xcube 360", R.string.set_a_theme_xcube), GAMESTATION("Gamestation", R.string.set_a_theme_gamestation),
     ;
-    // shortcut: the 1.2 themes, hard-coded; empty it (or swap in the next release's) when they're no longer new.
-    val isNew get() = this == TV_FRIEND || this == TELETEXT || this == CELESTIAL_Q
+    val isPremium get() = isViking || this == VALHALLA_NORDIC || this == VALHALLA_SIGNATURE
+    val isNew get() = isViking || this == CELESTIAL_Q
+    val isSelectable get() = isViking || this == CELESTIAL_GLASS || this == CELESTIAL_Q
+    /** These themes share the feature-rich modern guide and configurable top menu. */
+    val usesModernGuide get() = isPremium || this == CELESTIAL_GLASS || this == LIQUID_GLASS
     /** Has a Home page, and opens on it. */
-    val hasHome get() = this == CELESTIAL_GLASS || this == LIQUID_GLASS || this == TV_FRIEND
+    val hasHome get() = usesModernGuide || this == TV_FRIEND
+
+    companion object {
+        val selectable: List<ThemeId> get() = entries.filter { it.isSelectable }
+    }
 }
 
-/** A stored theme name this build doesn't know (old SKY_GLASS/MIDNIGHT…, or a newer build's theme) reads as the default. */
-fun themeIdOf(stored: String?): ThemeId = ThemeId.entries.find { it.name == stored } ?: ThemeId.CELESTIAL_GLASS
+/** Fresh installs and retired/unknown saved themes use Gold; both retained Celestial layouts keep their ids. */
+fun themeIdOf(stored: String?): ThemeId =
+    ThemeId.selectable.find { it.name == stored } ?: ThemeId.VALHALLA_GOLD
 
 /**
  * Background colour for Celestial Glass and Liquid Glass (Appearance › Theme colour). ARGB stops: [glass] is Celestial
@@ -121,14 +137,18 @@ enum class LogoSize(@StringRes val labelRes: Int, val scale: Float) { MEDIUM(R.s
 /** Glass themes' top menu (1.3): how each tab is drawn, and how much the picture behind the bar is dimmed. */
 enum class TopMenuStyle(@StringRes val labelRes: Int) { ICON_NAME(R.string.set_a_top_style_icon_name), NAME(R.string.set_a_top_style_name), ICON(R.string.set_a_top_style_icon) }
 /** Home's rows, in their order on the page: key and title. */
-val HOME_ROWS = listOf("movies" to R.string.home_row_movies, "series" to R.string.home_row_series, "favourites" to R.string.home_row_favourites,
-    "soon" to R.string.home_row_soon, "tonight" to R.string.home_row_tonight,
-    "sport" to R.string.home_row_sport, "recent" to R.string.home_row_recent, "multiview" to R.string.home_row_multiview)
+val HOME_ROWS = listOf("sport" to R.string.home_row_sport_live, "sport_soon" to R.string.home_row_sport_soon,
+    "soon" to R.string.home_row_soon_danish)
 
-/** Home's content rows top to bottom: the saved order ([AppSettings.homeOrder]), unknown keys dropped and any missing row added at the end. */
+/** Only the three lightweight Home rows; preserve the relative order of any existing selections. */
 fun homeRowOrder(saved: List<String>): List<String> {
-    val all = listOf("sport", "favourites", "soon", "tonight", "recent", "movies", "series") // the default: sport first, then favourites and recently watched
-    return saved.filter { it in all }.distinct() + all.filter { it !in saved }
+    val all = HOME_ROWS.map { it.first }
+    val order = (saved.filter { it in all }.distinct() + all.filter { it !in saved }).toMutableList()
+    if ("sport" in saved && "sport_soon" !in saved) {
+        order.remove("sport_soon")
+        order.add(order.indexOf("sport") + 1, "sport_soon")
+    }
+    return order
 }
 
 /** [key] moved to [to], swapping with the row that was there. */
@@ -193,7 +213,7 @@ fun Map<String, Int>.encodeChannelDelays() = entries.joinToString("\n") { "${it.
 enum class VodSort(@StringRes val labelRes: Int) { PLAYLIST(R.string.set_b_vod_sort_playlist), AZ(R.string.set_b_vod_sort_az), ADDED(R.string.set_b_vod_sort_added) }
 
 data class AppSettings(
-    val theme: ThemeId = ThemeId.CELESTIAL_GLASS,
+    val theme: ThemeId = ThemeId.VALHALLA_GOLD,
     val autoplayOnScroll: Boolean = false,
     val audioDecoder: AudioDecoder = AudioDecoder.SOFTWARE,
     val lastChannelOnStart: Boolean = true,
@@ -262,6 +282,8 @@ data class AppSettings(
     val clock12Colon: Boolean = false,
     /** #136: the guide's playlist categories in A–Z order instead of the playlist's (or the hand-moved) order. */
     val categoriesAz: Boolean = false,
+    /** ISO country codes in the chosen live category priority order (empty keeps the existing order). */
+    val categoryCountryPriority: String = "",
     /** Channel rows the Celestial/Liquid Glass guide shows: one of [guideRowChoices] for the header size. */
     val guideRows: Int = 5,
     /** Channel names and programme titles may wrap onto 2 lines in the guide grid. */
@@ -383,6 +405,8 @@ data class AppSettings(
     val homeOn: Boolean = true,
     /** Glass themes' Home: its rows' order by [HOME_ROWS] key; empty = [homeRowOrder]'s default. */
     val homeOrder: List<String> = emptyList(),
+    /** Radar topics explicitly selected by the user; empty means automatic local recommendations. */
+    val radarInterests: Set<String> = emptySet(),
     /** New themes ([ThemeId.isNew]) highlighted once in the theme list: their NEW! badge is gone. By name. */
     val seenThemes: Set<String> = emptySet(),
     /** Settings › Playlists & servers › Update playlists every: each playlist is synced again once this old. */
@@ -414,7 +438,7 @@ data class AppSettings(
     /** Movies & Series › Show Movies & Series tabs (#95): off for live-TV-only use. */
     val vodTabs: Boolean = true,
     /** #134: Movies and Series' All is one poster grid of every shown category, in [vodSort] order, instead of a row per category. */
-    val vodAllOneList: Boolean = false,
+    val vodAllOneList: Boolean = true,
     /** Movie and series titles without a leading tag such as "TOP - ", "NF | " or "UK: " (user, 22 Dec). */
     val vodTidyTitles: Boolean = false,
     /** #176: playlist ids in the user's order (Move up/down), comma-separated; the rest follow by name. Per box: not backed up (ids differ). */
@@ -494,7 +518,7 @@ data class AppSettings(
         copy(theme = d.theme, themeColour = d.themeColour, themeDark = d.themeDark, guideRows = d.guideRows, headerSize = d.headerSize,
             previewFade = d.previewFade, themeLooks = emptyMap(), multiLineGuide = d.multiLineGuide, channelWidth = d.channelWidth, markPlaying = d.markPlaying, playlistInPlayer = d.playlistInPlayer, playlistInGuide = d.playlistInGuide, railDocked = d.railDocked, autoHideMenu = d.autoHideMenu, showDateTime = d.showDateTime,
             showDate = d.showDate, clock24h = d.clock24h, playerClock = d.playerClock, epgTextSize = d.epgTextSize, logoSize = d.logoSize, customColours = d.customColours, clock12Colon = d.clock12Colon, dateFormat = d.dateFormat,
-            topMenuOrder = d.topMenuOrder, topMenuNames = d.topMenuNames, topMenuHidden = d.topMenuHidden, topMenuStyle = d.topMenuStyle, topMenuDim = d.topMenuDim, topMenuOpenOnHighlight = d.topMenuOpenOnHighlight, homeHidden = d.homeHidden, homeOrder = d.homeOrder)
+            topMenuOrder = d.topMenuOrder, topMenuNames = d.topMenuNames, topMenuHidden = d.topMenuHidden, topMenuStyle = d.topMenuStyle, topMenuDim = d.topMenuDim, topMenuOpenOnHighlight = d.topMenuOpenOnHighlight, homeHidden = d.homeHidden, homeOrder = d.homeOrder, radarInterests = d.radarInterests)
     }
 
     fun clamped() = copy(

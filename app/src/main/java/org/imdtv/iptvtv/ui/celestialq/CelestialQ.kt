@@ -1,6 +1,18 @@
 package org.imdtv.iptvtv.ui.celestialq
 
 import org.imdtv.iptvtv.ui.live.heroProgrammes
+import org.imdtv.iptvtv.data.repo.RadarPick
+import org.imdtv.iptvtv.data.repo.RadarOptions
+import org.imdtv.iptvtv.data.search.GuideHit
+import org.imdtv.iptvtv.data.sports.Game
+import org.imdtv.iptvtv.data.sports.homeGameKey
+import org.imdtv.iptvtv.ui.home.ChannelCard
+import org.imdtv.iptvtv.ui.home.UpcomingGameCard
+import org.imdtv.iptvtv.ui.home.homeTvWidgets
+import org.imdtv.iptvtv.ui.sports.SportsViewModel
+import org.imdtv.iptvtv.ui.sports.raceTitle
+import org.imdtv.iptvtv.ui.live.GuideState
+import org.imdtv.iptvtv.ui.live.GuideMenu
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -81,6 +93,7 @@ import org.imdtv.iptvtv.ui.live.rememberGuideState
 import org.imdtv.iptvtv.ui.theme.LocalTheme
 import org.imdtv.iptvtv.ui.vod.Poster
 import org.imdtv.iptvtv.ui.vod.VodViewModel
+import org.imdtv.iptvtv.ui.vod.rememberDanishVodMetadata
 import org.imdtv.iptvtv.ui.vod.progressFraction
 import org.imdtv.iptvtv.ui.vod.VodItem
 import org.imdtv.iptvtv.ui.vod.detailKey
@@ -148,8 +161,8 @@ fun QFrame(nav: QNav, live: LiveViewModel, content: @Composable () -> Unit) {
 
 /** Live TV: Home or the guide (Catch-Up TV is the guide on its Catch-up category). */
 @Composable
-fun QLiveScreen(live: LiveViewModel, vod: VodViewModel, nav: QNav, onFullScreen: (ChannelEntity) -> Unit, onOpen: (VodItem) -> Unit) {
-    if (live.qHome) QHome(live, vod, nav, onOpen, onFullScreen) else QGuide(live, nav, onFullScreen)
+fun QLiveScreen(live: LiveViewModel, vod: VodViewModel, sports: SportsViewModel, nav: QNav, onFullScreen: (ChannelEntity) -> Unit, onOpen: (VodItem) -> Unit, onMatch: (Game) -> Unit) {
+    if (live.qHome) QHome(live, sports, nav, onFullScreen) else QGuide(live, nav, onFullScreen)
 }
 
 /**
@@ -312,85 +325,71 @@ private fun QHero(vm: LiveViewModel, modifier: Modifier) {
     }
 }
 
-/** Reference: celestial-q-home-sky-q.jpg. The focused title's backdrop and description on top; Continue watching and recent channels below. */
+/** Same three local EPG widgets as regular Home, in Celestial Q's layout. */
 @Composable
-private fun QHome(live: LiveViewModel, vod: VodViewModel, nav: QNav, onOpen: (VodItem) -> Unit, onChannel: (ChannelEntity) -> Unit) {
-    val movies by remember { vod.continueWatchingOf(Kind.MOVIE) }.collectAsState(null)
-    val series by remember { vod.continueWatchingOf(Kind.SERIES) }.collectAsState(null)
-    val recents by live.recents.collectAsState()
-    val recentProgs by live.recentProgrammes.collectAsState()
-    val progress by vod.progress.collectAsState()
-    val details by vod.details.collectAsState()
+private fun QHome(live: LiveViewModel, sports: SportsViewModel, nav: QNav, onChannel: (ChannelEntity) -> Unit) {
     val strip by live.strip.collectAsState()
     val logoSource by live.logoSource.collectAsState()
     val now by live.now.collectAsState()
-    var hero by remember { mutableStateOf<Any?>(null) }
+    val settings by live.settings.collectAsState()
+    val tvSchedule by live.homeTvSchedule.collectAsState()
+    val rows = homeTvWidgets(tvSchedule, settings, sports, now)
+    fun keyOf(row: String, pick: GuideHit) = "$row:${pick.ch.id}:${pick.p.start}"
+    val menus = remember(live) { GuideState(live, 0, androidx.compose.foundation.lazy.LazyListState(), false, previews = false) }
+    GuideMenus(live, menus)
+    var hero by remember { mutableStateOf<GuideHit?>(null) }
     val first = remember { FocusRequester() }
-    val loaded = movies != null && series != null
-    // The card opened last (user, 15 Dec: Back always landed on the first card), else the first one.
     val back = remember { live.qHomeKey }
-    // Something must hold focus: the first card, else (nothing watched yet) the menu.
-    LaunchedEffect(loaded) {
-        if (!loaded) return@LaunchedEffect
-        androidx.compose.runtime.withFrameNanos { }
-        if (runCatching { first.requestFocus() }.isFailure) runCatching { nav.menuFocus.requestFocus() }
+    var touched by remember { mutableStateOf(false) }
+    var focusedOnce by remember { mutableStateOf(false) }
+    val target = remember(rows, back) {
+        back?.takeIf { k -> rows.any { row -> row.picks.any { keyOf(row.key, it) == k } } }
+            ?: rows.firstOrNull()?.let { keyOf(it.key, it.picks.first()) }
     }
-    (hero as? VodItem)?.let { item -> LaunchedEffect(item.detailKey) { kotlinx.coroutines.delay(500); vod.loadDetail(item) } }
-    Box(Modifier.fillMaxSize().qBackground()) {
+    val targetRow = rows.indexOfFirst { target?.startsWith(it.key + ":") == true }.coerceAtLeast(0)
+    val col = androidx.compose.foundation.lazy.rememberLazyListState()
+    LaunchedEffect(target, targetRow) {
+        if (!focusedOnce && !touched && target != null && rows.isNotEmpty()) {
+            col.scrollToItem(targetRow)
+            androidx.compose.runtime.withFrameNanos { }
+            if (!touched) focusedOnce = runCatching { first.requestFocus() }.isSuccess
+        }
+    }
+    Box(Modifier.fillMaxSize().onPreviewKeyEvent { if (it.type == KeyEventType.KeyDown) touched = true; false }.qBackground()) {
         Box(Modifier.padding(start = QCOL).fillMaxSize().clipToBounds()) {
             val h = hero
-            val (title, desc) = when (h) {
-                is VodItem -> h.name to details[h.detailKey]?.plot
-                is ChannelEntity -> h.displayName(strip) to recentProgs[h.id]?.firstOrNull { it.start <= now && now < it.stop }?.let { p -> p.title + (p.desc?.let { "\n$it" } ?: "") }
-                else -> null to null
-            }
-            if (h is VodItem) Box { HomeBackdrop(details[h.detailKey]?.backdrop ?: h.poster) }
             Column(Modifier.padding(start = 20.dp, top = 40.dp).width(420.dp)) {
-                title?.let { Text(it, fontSize = 24.sp, fontWeight = FontWeight.Medium, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                desc?.let { org.imdtv.iptvtv.ui.ScrollingText(it, fontSize = 13.sp, lineHeight = 18.sp, color = Color.White, maxLines = 4, modifier = Modifier.padding(top = 14.dp)) }
+                h?.let {
+                    Text(it.p.title, fontSize = 24.sp, fontWeight = FontWeight.Medium, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    org.imdtv.iptvtv.ui.ScrollingText(clockTime(it.p.start) + " · " + it.ch.displayName(strip) + (it.p.desc?.let { desc -> "\n$desc" } ?: ""),
+                        fontSize = 13.sp, lineHeight = 18.sp, color = Color.White, maxLines = 4, modifier = Modifier.padding(top = 14.dp))
+                }
             }
-            val rows = listOfNotNull(
-                movies?.takeIf { it.isNotEmpty() }?.let { R.string.q_home_movies to it },
-                series?.takeIf { it.isNotEmpty() }?.let { R.string.q_home_series to it },
-            )
-            if (loaded && rows.isEmpty() && recents.isEmpty())
+            if (tvSchedule.ready && rows.isEmpty())
                 Text(stringResource(R.string.q_home_empty), fontSize = 15.sp, color = Color.White, modifier = Modifier.padding(start = 20.dp, top = 200.dp, end = 40.dp))
-            // Recent channels first (user, 15 Dec: on top, so Home never opens scrolled down to an empty-looking page).
-            val keyRows = listOfNotNull(recents.takeIf { it.isNotEmpty() }?.map { "c${it.id}" }) + rows.map { (_, items) -> items.map { "v${it.id}" } }
-            val target = back?.takeIf { k -> keyRows.any { k in it } } ?: keyRows.firstOrNull()?.firstOrNull()
-            val targetRow = keyRows.indexOfFirst { target in it }.coerceAtLeast(0)
-            fun rowState(r: Int) = keyRows.getOrNull(r)?.indexOf(target)?.takeIf { it >= 0 } ?: 0
-            val col = androidx.compose.foundation.lazy.rememberLazyListState(targetRow)
             LazyColumn(Modifier.padding(top = 176.dp).fillMaxSize(), col, contentPadding = PaddingValues(bottom = 200.dp)) {
-                if (recents.isNotEmpty()) item(key = "channels") {
-                    QRowTitle(stringResource(R.string.q_home_channels))
-                    LazyRow(state = androidx.compose.foundation.lazy.rememberLazyListState(rowState(0)), horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(start = 16.dp, end = 40.dp, top = 6.dp, bottom = 6.dp)) {
-                        itemsIndexed(recents, key = { _, it -> it.id }) { _, ch ->
-                            FocusBox(onClick = { live.qHomeKey = "c${ch.id}"; onChannel(ch) }, onFocused = { hero = ch },
-                                modifier = if (target == "c${ch.id}") Modifier.focusRequester(first) else Modifier) { f ->
-                                Column(Modifier.width(150.dp)) {
-                                    Box(Modifier.size(150.dp, 84.dp).clip(RoundedCornerShape(4.dp)).background(Color(0x33000000))
-                                        .border(2.dp, if (f) Color.White else Color(0x339CC4FF), RoundedCornerShape(4.dp)).padding(14.dp)) {
-                                        ChannelLogo(ch, logoSource, Modifier.fillMaxSize())
-                                    }
-                                    Text(ch.displayName(strip), fontSize = 12.sp, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp))
+                rows.forEach { row -> item(key = row.key) {
+                    QRowTitle(stringResource(row.title))
+                    val firstCard = row.picks.indexOfFirst { keyOf(row.key, it) == target }.coerceAtLeast(0)
+                    LazyRow(state = androidx.compose.foundation.lazy.rememberLazyListState(firstCard), horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(start = 16.dp, end = 40.dp, top = 6.dp, bottom = 6.dp)) {
+                        itemsIndexed(row.picks, key = { _, pick -> keyOf(row.key, pick) }) { _, pick ->
+                            val ctx = androidx.compose.ui.platform.LocalContext.current
+                            val key = keyOf(row.key, pick)
+                            val timing = if (row.live) "" else clockTime(pick.p.start) + " · "
+                            ChannelCard(pick.ch, pick.p, now, timing + pick.ch.displayName(strip), logoSource,
+                                if (target == key) Modifier.focusRequester(first) else Modifier,
+                                liveSport = row.live, onFocused = { hero = pick }) {
+                                live.qHomeKey = key
+                                val at = System.currentTimeMillis()
+                                when {
+                                    pick.p.stop <= at -> android.widget.Toast.makeText(ctx, R.string.radar_expired, android.widget.Toast.LENGTH_SHORT).show()
+                                    pick.p.start > at -> menus.menu = GuideMenu.Programme(pick.ch, pick.p)
+                                    else -> onChannel(pick.ch)
                                 }
                             }
                         }
                     }
-                }
-                rows.forEachIndexed { r, (label, items) ->
-                    item(key = label) {
-                        QRowTitle(stringResource(label))
-                        val kr = r + if (recents.isNotEmpty()) 1 else 0
-                        LazyRow(state = androidx.compose.foundation.lazy.rememberLazyListState(rowState(kr)), horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(start = 16.dp, end = 40.dp, top = 6.dp, bottom = 6.dp)) {
-                            itemsIndexed(items, key = { _, it -> it.id }) { _, item ->
-                                Poster(item, if (target == "v${item.id}") Modifier.focusRequester(first) else Modifier, progress = progressFraction(item, progress), height = 132.dp,
-                                    onFocused = { hero = item }, onClick = { live.qHomeKey = "v${item.id}"; onOpen(item) })
-                            }
-                        }
-                    }
-                }
+                } }
             }
         }
         QColumn(nav, live, preview = { m ->

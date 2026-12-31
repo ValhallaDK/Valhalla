@@ -1,0 +1,87 @@
+name: Android CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - name: Verify preinstalled Android SDK 35
+        run: |
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          test -d "$sdk/platforms/android-35"
+          test -x "$sdk/build-tools/35.0.0/aapt2"
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
+      - name: Unit tests (retry only transient dependency download failures)
+        shell: bash
+        run: |
+          network_error='Received status code (429|502|503|504)|HTTP (response|status) code: ?(429|502|503|504).*https://(repo1\.maven\.org|repo\.maven\.apache\.org)/'
+          for attempt in 1 2 3; do
+            # Alternate the test-only SDK download endpoint when Maven Central rate-limits the runner.
+            # The normal endpoint remains the default for local development.
+            mirror=()
+            if [ "$attempt" -eq 1 ] || [ "$attempt" -eq 3 ]; then mirror=(-ProbolectricSdkMirror=true); fi
+            log="$RUNNER_TEMP/unit-tests-$attempt.log"
+            # Never mistake an earlier attempt's report for a new network failure.
+            rm -rf app/build/test-results/testDebugUnitTest
+            set +e
+            ./gradlew --no-daemon "${mirror[@]}" :app:testDebugUnitTest 2>&1 | tee "$log"
+            status=${PIPESTATUS[0]}
+            set -e
+            if [ "$status" -eq 0 ]; then exit 0; fi
+            if [ "$attempt" -eq 3 ]; then exit "$status"; fi
+            # Gradle dependency resolution and Robolectric errors use different HTTP error wording.
+            # Do not retry failed assertions or mark any failed test successful.
+            if grep -Eiq "$network_error" "$log" || { [ -d app/build/test-results/testDebugUnitTest ] && grep -REiq "$network_error" app/build/test-results/testDebugUnitTest; }; then
+              echo "Transient repository HTTP error; retrying the complete test suite in $((attempt * 60)) seconds."
+              sleep "$((attempt * 60))"
+            else
+              exit "$status"
+            fi
+          done
+      - name: Save unit test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-reports
+          path: |
+            app/build/reports/tests/testDebugUnitTest/
+            app/build/test-results/testDebugUnitTest/TEST-*.xml
+            app/schemas/org.imdtv.iptvtv.data.db.AppDatabase/36.json
+            ${{ runner.temp }}/unit-tests-*.log
+          if-no-files-found: ignore
+      - name: Assemble debug APK
+        run: ./gradlew --no-daemon :app:assembleDebug
+      - name: Verify and name test APK
+        run: |
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          test -s "$apk"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" > "$RUNNER_TEMP/apk-info.txt"
+          grep -F "package: name='dk.valhallatv.app'" "$RUNNER_TEMP/apk-info.txt"
+          cp "$apk" "$RUNNER_TEMP/valhallatv-debug.apk"
+      - name: Save debug APK for device testing
+        uses: actions/upload-artifact@v4
+        with:
+          name: ValhallaTV-debug
+          path: ${{ runner.temp }}/valhallatv-debug.apk
+          if-no-files-found: error

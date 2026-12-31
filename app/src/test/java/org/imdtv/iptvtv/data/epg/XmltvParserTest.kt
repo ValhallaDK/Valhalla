@@ -12,6 +12,23 @@ class XmltvParserTest {
     private fun ms(iso: String) = Instant.parse(iso).toEpochMilli()
 
     @Test
+    fun rejectsHiddenProgrammesBeforeDecodingTimestamps() {
+        val programmes = mutableListOf<XProgramme>()
+        val timed = mutableListOf<String>()
+        val channels = mutableListOf<XChannel>()
+        val xml = """<tv><channel id="hidden"><display-name>Hidden</display-name></channel>
+            <channel id="shown"><display-name>Shown</display-name></channel>
+            <programme channel="hidden" start="garbage"><title>Hidden</title></programme>
+            <programme channel="shown" start="20261108180000 +0000" stop="20261108190000 +0000"><title>Shown</title></programme></tv>"""
+        val skipped = XmltvParser().parseSelected(xml.byteInputStream(), channels::add, programmes::add,
+            acceptChannel = { it == "shown" }, acceptProgramme = { id, _, _ -> timed += id; true })
+        assertEquals(0, skipped)
+        assertEquals(listOf("hidden", "shown"), channels.map { it.id })
+        assertEquals(listOf("shown"), timed)
+        assertEquals(listOf("Shown"), programmes.map { it.title })
+    }
+
+    @Test
     fun parsesChannelsAndProgrammes() {
         val channels = mutableListOf<XChannel>()
         val programmes = mutableListOf<XProgramme>()
@@ -82,6 +99,11 @@ class XmltvParserTest {
         assertEquals(true, programmes.single().desc!!.startsWith("Cat"))
     }
 
+    @Test(expected = org.xmlpull.v1.XmlPullParserException::class)
+    fun rejectsAnHtmlErrorPageReturnedAs200() {
+        XmltvParser().parse("<html><body>Access denied</body></html>".byteInputStream(), {}, {})
+    }
+
     @Test(expected = Exception::class)
     fun truncatedBeforeRootEndThrows() {
         val xml = """<tv><programme start="20261108180000 +0000" stop="20261108183000 +0000" channel="a"><title>T</title></programme>"""
@@ -109,4 +131,23 @@ class XmltvParserTest {
         XmltvParser().parse(xml.byteInputStream(), {}, programmes::add)
         assertEquals("Line One: The Second Line", programmes.single().title)
     }
+    @Test fun rejectsUnusedProgrammeBodiesButKeepsMetadataAndMalformedCount() {
+        val xml = """<tv>
+            <channel id="dk"><display-name>DR1</display-name></channel>
+            <channel id="other"><display-name>Other</display-name></channel>
+            <programme start="20261108180000 +0000" stop="20261108183000 +0000" channel="other"><title>Unused</title></programme>
+            <programme start="20261108180000 +0000" stop="20261108183000 +0000" channel="dk"><title>TV Avisen</title><desc>Nyheder</desc><category>News</category></programme>
+            <programme start="20261108100000 +0000" stop="20261108110000 +0000" channel="dk"><title>Too early</title></programme>
+            <programme start="bad" stop="20261108183000 +0000" channel="dk"><title>Invalid</title></programme>
+            </tv>"""
+        val programmes = mutableListOf<XProgramme>()
+        val skipped = XmltvParser().parse(xml.byteInputStream(), {}, programmes::add) { channel, start, _ ->
+            channel == "dk" && start >= ms("2026-11-08T18:00:00Z")
+        }
+        assertEquals(1, skipped)
+        assertEquals("TV Avisen", programmes.single().title)
+        assertEquals("Nyheder", programmes.single().desc)
+        assertEquals(listOf("News"), programmes.single().categories)
+    }
+
 }

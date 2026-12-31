@@ -26,9 +26,18 @@ class LoadStateTest {
         assertTrue(s.steps.none { it.row == LoadRow.SERIES }) // switched off for this playlist
     }
 
-    @Test fun wellKnownChannelsAreAStepOfTheirOwn() = assertEquals(listOf(LoadRow.POPULAR), LoadState.popular(1).steps.map { it.row })
+    @Test fun loadingLiveChannelsDoesNotImplyTheSetupHasFinished() {
+        val starting = FormState(busy = true, providerId = 12L, load = LoadState.of())
+        assertNull(starting.result)
+        val saving = starting.copy(load = starting.load!!.after(SyncStage.Loading(Kind.LIVE, 1, 2), 1))
+        assertNull(saving.setupCategories)
+        val ready = saving.copy(load = saving.load!!.after(SyncStage.Loaded(Kind.LIVE, 2), 2))
+        assertTrue(ready.load!!.liveReady)
+        assertNull(ready.result)
+        assertTrue(ready.busy)
+    }
 
-    @Test fun theImportHasNoFavouritesStep() = assertTrue(LoadState.of().steps.none { it.row == LoadRow.POPULAR })
+    @Test fun theImportHasOnlyCatalogueSteps() = assertEquals(listOf(LoadRow.CONNECT, LoadRow.CHANNELS, LoadRow.MOVIES, LoadRow.SERIES), LoadState.of().steps.map { it.row })
 
     /** Live off: what the provider answers first is still the connection. */
     @Test fun withLiveOff() {

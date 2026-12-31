@@ -9,6 +9,7 @@ import org.imdtv.iptvtv.ui.theme.LocalGlassBackdrop
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import org.imdtv.iptvtv.ui.theme.LocalTheme
+import org.imdtv.iptvtv.ui.theme.drawPremiumDetails
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -22,7 +23,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -50,16 +51,17 @@ import androidx.compose.ui.input.key.type
 fun LiveGuideScreen(vm: LiveViewModel, nav: @Composable () -> Unit, onFullScreen: (ChannelEntity) -> Unit, menuFocus: androidx.compose.ui.focus.FocusRequester, pingMs: Int? = null) {
     val state = rememberGuideState(vm)
     androidx.compose.runtime.LaunchedEffect(vm.openRail) { if (vm.openRail) { vm.openRail = false; state.railOpen = true } }
-    val rail by vm.rail.collectAsState()
-    val entry by vm.entry.collectAsState()
-    val updating by vm.guideUpdating.collectAsState()
-    val waiting by vm.guideWaiting.collectAsState()
-    val settings = vm.settings.collectAsState().value
+    val rail by vm.rail.collectAsStateWithLifecycle()
+    val entry by vm.entry.collectAsStateWithLifecycle()
+    val updating by vm.guideUpdating.collectAsStateWithLifecycle()
+    val waiting by vm.guideWaiting.collectAsStateWithLifecycle()
+    val settings = vm.settings.collectAsStateWithLifecycle().value
     // Header size: everything below the nav moves up by [shift]; the grid gains rows of about the same height.
     val shift = org.imdtv.iptvtv.data.settings.headerShiftDp(settings.headerSize).dp
 
     var screen by remember { mutableStateOf(Size.Zero) }
-    val colors = LocalTheme.current.colors // read here so a theme change re-rasterises the cached background
+    val theme = LocalTheme.current
+    val colors = theme.colors // read here so a theme change re-rasterises the cached background
     val backdrop = LocalGlassBackdrop.current // Liquid Glass: same layout, glass panels over its backdrop
     val inset = if (backdrop != null) 12.dp else 0.dp
     // Liquid's fixed hero panel ends at 312dp - shift (plus its 6dp shadow): the "◀ category" line sits below that.
@@ -74,7 +76,7 @@ fun LiveGuideScreen(vm: LiveViewModel, nav: @Composable () -> Unit, onFullScreen
     Box(Modifier.fillMaxSize().onSizeChanged { screen = Size(it.width.toFloat(), it.height.toFloat()) }.drawWithCache {
         // The Chromecast GPU is the bottleneck: rasterise the full-screen gradients once, then just blit them.
         val img = backdrop?.sharp ?: backgroundBitmap(colors, this, size, Offset.Zero, size)
-        onDrawBehind { drawImage(img) }
+        onDrawBehind { drawImage(img); drawPremiumDetails(theme) }
     }) {
         Preview(vm, visible = state.previewing, screen = screen,
             edge = if (boxed) PreviewEdge.RIM else PreviewEdge.FADE, // rounded like the rest of the glass themes
@@ -98,7 +100,7 @@ fun LiveGuideScreen(vm: LiveViewModel, nav: @Composable () -> Unit, onFullScreen
             .then(if (backdrop != null) Modifier.height(232.dp - shift) else Modifier).glass().padding(inset), settings.headerSize, sky)
 
         if (rail?.isEmpty() == true) {
-            Text(stringResource(if (vm.hasChannels.collectAsState().value) R.string.live_all_hidden else R.string.live_no_channels), fontSize = 16.sp,
+            Text(stringResource(if (vm.hasChannels.collectAsStateWithLifecycle().value) R.string.live_all_hidden else R.string.live_no_channels), fontSize = 16.sp,
                 color = Color.White, modifier = Modifier.padding(start = 24.dp, top = 380.dp))
         }
         // Touch: a tap on the "◀ category" line opens the rail (a remote presses Left).
@@ -113,14 +115,16 @@ fun LiveGuideScreen(vm: LiveViewModel, nav: @Composable () -> Unit, onFullScreen
             waiting?.let { Text(guideWaitText(it), fontSize = 11.sp, color = colors.muted) }
             if (waiting == null && updating) {
                 Spacer(Modifier.width(16.dp)); Spinner(size = 11.dp, color = colors.muted)
-                Text(vm.guideProgress.collectAsState().value?.let { "  " + org.imdtv.iptvtv.ui.settings.guideProgressText(it, short = true) } ?: stringResource(R.string.live_updating_guide),
+                Text(vm.guideProgress.collectAsStateWithLifecycle().value?.let { "  " + org.imdtv.iptvtv.ui.settings.guideProgressText(it, short = true) } ?: stringResource(R.string.live_updating_guide),
                     fontSize = 11.sp, color = colors.muted, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             }
         }
 
         // Glass and Liquid: the grid runs off the right edge and stops 12dp above the bottom, so the last row's border shows; GuideGrid splits it into 5–9 whole rows.
         // #187: docked, the list takes ~290dp, so a 1½-hour window (scrolling an hour on) keeps the highlighted programme on screen.
-        val grid = (if (backdrop != null) LIQUID_GRID else GLASS_GRID).copy(gap = if (rows > 5) 2.dp else 4.dp).let { if (docked) it.copy(windowMin = 90) else it }
+        val grid = (if (backdrop != null) LIQUID_GRID else GLASS_GRID)
+            .let { if (theme.id.isPremium) it.copy(focusedProgramme = colors.focus, focusedProgrammeText = colors.onFocus) else it }
+            .copy(gap = if (rows > 5) 2.dp else 4.dp).let { if (docked) it.copy(windowMin = 90) else it }
         GuideGrid(vm, state, grid, onFullScreen, onLeftAtStart = { state.railOpen = true }, rows = rows,
             modifier = Modifier.backOpensRail(vm, state).padding(start = gridStart, top = gridTop, bottom = 12.dp).fillMaxSize().glass(blur = false).padding(inset)) // no backdrop patch on the grid: the performance gate (ledger)
         if (docked) CategoryRail(vm, state, menuFocus, Modifier.padding(start = 24.dp, top = gridTop - 18.dp, bottom = 12.dp), docked = true)
@@ -132,19 +136,19 @@ fun LiveGuideScreen(vm: LiveViewModel, nav: @Composable () -> Unit, onFullScreen
 /** The hero reads focus, guide and stream format itself, so a key press recomposes only it and the rows, not the screen. */
 @Composable
 private fun GuideHero(vm: LiveViewModel, modifier: Modifier, size: HeaderSize, sky: Boolean) {
-    val channels by vm.channels.collectAsState()
-    val programmes by vm.programmes.collectAsState()
-    val now by vm.now.collectAsState()
-    val focused by vm.focused.collectAsState()
-    val strip by vm.strip.collectAsState()
-    val logoSource by vm.logoSource.collectAsState()
-    val previewingId by vm.previewingId.collectAsState()
-    val formats by vm.player.formats.collectAsState()
-    val cursor by vm.cursor.collectAsState()
+    val channels by vm.channels.collectAsStateWithLifecycle()
+    val programmes by vm.programmes.collectAsStateWithLifecycle()
+    val now by vm.now.collectAsStateWithLifecycle()
+    val focused by vm.focused.collectAsStateWithLifecycle()
+    val strip by vm.strip.collectAsStateWithLifecycle()
+    val logoSource by vm.logoSource.collectAsStateWithLifecycle()
+    val previewingId by vm.previewingId.collectAsStateWithLifecycle()
+    val formats by vm.player.formats.collectAsStateWithLifecycle()
+    val cursor by vm.cursor.collectAsStateWithLifecycle()
     val hero = channels.find { it.id == focused?.id } ?: focused // the list has the renamed copy
     Hero(hero, hero?.displayName(strip).orEmpty(), heroProgrammes(vm, focused, programmes, channels), now, logoSource, heroBadges(focused?.id, previewingId, formats), modifier, size,
-        at = Timeline.cursorAt(cursor, now, vm.inPast.collectAsState().value), sky = sky,
-        showName = vm.settings.collectAsState().value.channelWidth.scale > 1f)
+        at = Timeline.cursorAt(cursor, now, vm.inPast.collectAsStateWithLifecycle().value), sky = sky,
+        showName = vm.settings.collectAsStateWithLifecycle().value.channelWidth.scale > 1f)
 }
 
 /** The guide status line for [EpgRefreshWorker.waiting]. */

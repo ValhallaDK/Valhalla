@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="set_a_category_move_hint">Góra/dół: Przesuń · Przytrzymaj: Początek/koniec · OK: Zatwierdź · Wstecz: Anuluj</string>
+</resources>

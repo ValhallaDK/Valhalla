@@ -12,3 +12,6 @@ mkdir -p site/img
 cp art/logo.svg site/img/logo.svg  # site header wordmark
 r launcher 64 64 site/favicon.png
 r launcher 512 512 site/img/icon.png
+
+# Restore the fork's approved artwork after rendering the upstream assets.
+python3 art/render_valhalla.py

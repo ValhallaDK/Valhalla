@@ -37,6 +37,70 @@ class CatalogueSyncTest {
     @Before fun setUp() { db = inMemoryDb(); sync = CatalogueSync(db) }
     @After fun tearDown() { db.close() }
 
+    @Test fun bulkInsertAcrossTransactionsPreservesOrderAndStableIds() = runTest {
+        val p = db.insertTestProvider()
+        val src = FakeSource(liveCats = listOf(live("5", "DK| Sport")),
+            channels = (1..2101).map { channel("$it", "TV $it", number = it) })
+        sync.sync(p, src)
+        val before = db.channelDao().byProvider(p).sortedBy { it.id }
+        assertEquals((1..2101).map { it.toString() }, before.map { it.remoteId })
+        src.channels = src.channels + channel("2102", "TV 2102", number = 2102)
+        sync.sync(p, src)
+        val after = db.channelDao().byProvider(p).sortedBy { it.id }
+        assertEquals(before.map { it.id }, after.dropLast(1).map { it.id })
+        assertEquals(2102, after.last().number)
+    }
+
+    @Test fun completeLibrariesPageMoviesAndSeriesWithoutHiddenCategories() = runTest {
+        val p = db.insertTestProvider()
+        val src = FakeSource(
+            vodCats = listOf("7","8").map { org.imdtv.iptvtv.data.model.Category(it, "Movies $it", Kind.MOVIE) },
+            movieList = (1..747).map { Movie("$it", if (it <= 745) "7" else "8", "Film", null, 2020, null, "http://h/$it") },
+            seriesList = (1..746).map { org.imdtv.iptvtv.data.model.Series("$it", null, "Series", null, null, null) })
+        sync.sync(p, src)
+        val hidden = db.categoryDao().byRemoteIds(p, Kind.MOVIE).single { it.remoteId == "8" }
+        db.categoryDao().setHidden(hidden.id, true)
+        val movies = (0 until 745 step 140).flatMap { db.movieDao().libraryPage(p, 140, "AZ", it) }
+        val series = (0 until 746 step 140).flatMap { db.seriesDao().libraryPage(p, 140, "ADDED", it) }
+        assertEquals((1..745).map { it.toString() }, movies.map { it.remoteId })
+        assertEquals(746, series.distinctBy { it.id }.size)
+        db.categoryDao().setHidden(hidden.id, false)
+        assertEquals(7, db.movieDao().libraryPage(p, 140, "AZ", 740).size)
+    }
+
+    @Test fun categoryPagesReachPastSixHundredWithDuplicateTitles() = runTest {
+        val p = db.insertTestProvider()
+        val src = FakeSource(
+            vodCats = listOf(org.imdtv.iptvtv.data.model.Category("9", "Films", Kind.MOVIE)),
+            movieList = (1..731).map { Movie("$it", "9", "Film", null, 2020, null, "http://h/$it") })
+        sync.sync(p, src)
+        val id = db.categoryDao().byRemoteIds(p, Kind.MOVIE).single().id
+        for (sort in listOf("AZ", "ADDED", "PLAYLIST")) {
+            val pages = (0 until 731 step 140).flatMap { db.movieDao().inCategory(id, 140, sort, it) }
+            assertEquals(731, pages.map { it.id }.distinct().size)
+            assertEquals(pages.sortedBy { it.id }, pages)
+            assertTrue(db.movieDao().inCategory(id, 140, sort, 731).isEmpty())
+        }
+    }
+
+    @Test fun categoryDiscoveryPrecedesItemsAndPreservesSavedChoices() = runTest {
+        val p = db.insertTestProvider()
+        db.providerDao().setSetupPhase(p, org.imdtv.iptvtv.data.db.SETUP_CHOOSE)
+        val src = FakeSource(liveCats = listOf(live("1", "DK| Sport"), live("2", "UK| News")),
+            channels = listOf(channel("a", "A")))
+        assertTrue(sync.discoverSetupCategories(p, src) { it == Kind.LIVE })
+        assertEquals(0, db.channelDao().count(p))
+        val draft = db.categoryDao().allKinds(p).map { it.copy(hidden = it.remoteId != "1") }
+        CategoryRepository(db).saveSetup(p, draft, org.imdtv.iptvtv.data.db.SETUP_IMPORT)
+        // Another category discovered during the full import must not unexpectedly become visible.
+        src.liveCats = listOf(live("1", "DK| Sport"), live("2", "UK| News"), live("3", "US| Sports"))
+        sync.sync(p, src, loads = { it == Kind.LIVE })
+        assertFalse(liveCat(p, "1").hidden)
+        assertTrue(liveCat(p, "2").hidden)
+        assertTrue(liveCat(p, "3").hidden)
+        assertEquals(org.imdtv.iptvtv.data.db.SETUP_IMPORT, db.providerDao().get(p)!!.setupPhase)
+    }
+
     @Test fun stagesAreReportedInOrder() = kotlinx.coroutines.test.runTest {
         val p = db.insertTestProvider()
         val stages = ArrayList<SyncStage>()
@@ -376,5 +440,29 @@ class CatalogueSyncTest {
         repo.remove(id)
         assertNull(db.providerDao().get(id))
         assertNull(repo.activeProviderId.first())
+    }
+
+    @Test fun multiBatchSyncPreservesUserFieldsAndDeduplicatesAcrossBatches() = runTest {
+        val p = db.insertTestProvider()
+        val rows = (1..4100).map { channel("$it", "Channel $it") }
+        val src = FakeSource(liveCats = listOf(live("5", "DK")), channels = rows + rows.first())
+        val progress = mutableListOf<Int?>()
+        val first = sync.sync(p, src, loads = { it == Kind.LIVE }, onStage = {
+            if (it is SyncStage.Loading && it.kind == Kind.LIVE && it.done != null) progress += it.done
+        })
+        assertEquals(4100, first.channels)
+        assertEquals(listOf(2000, 4000, 4100), progress)
+        val old = chan(p, "4001")!!
+        db.channelDao().setCustomName(old.id, "My channel")
+        db.channelDao().setHidden(old.id, true)
+        src.channels = rows.drop(1).map { if (it.remoteId == "4001") it.copy(name = "Renamed") else it }
+        val second = sync.sync(p, src, loads = { it == Kind.LIVE })
+        assertEquals(4099, second.channels)
+        val updated = chan(p, "4001")!!
+        assertEquals(old.id, updated.id)
+        assertEquals("Renamed", updated.name)
+        assertEquals("My channel", updated.customName)
+        assertTrue(updated.hidden)
+        assertNull(chan(p, "1"))
     }
 }
