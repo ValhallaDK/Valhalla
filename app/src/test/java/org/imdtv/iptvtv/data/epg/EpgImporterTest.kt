@@ -41,7 +41,7 @@ class EpgImporterTest {
                     started.countDown()
                     release.await(15, java.util.concurrent.TimeUnit.SECONDS)
                 }
-                return MockResponse().setBody(Buffer().write(fixture()))
+                return MockResponse().setBody(generated(2, now))
             }
         }
         val loader = importer()
