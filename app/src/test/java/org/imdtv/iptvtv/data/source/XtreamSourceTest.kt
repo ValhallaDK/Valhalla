@@ -87,6 +87,25 @@ class XtreamSourceTest {
         } finally { db.close() }
     }
 
+    @Test fun selectedMoviesRequestEachChosenGroupWithoutBulkFetch() = runTest {
+        val src = source()
+        val requested = java.util.concurrent.CopyOnWriteArrayList<String>()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val url = request.requestUrl!!
+                if (url.queryParameter("action") == null) return MockResponse().setBody(fixture(authFixture))
+                val id = url.queryParameter("category_id") ?: return MockResponse().setResponseCode(400)
+                requested.add(id)
+                return MockResponse().setBody("""[{"stream_id":"$id","name":"Movie $id"}]""")
+            }
+        }
+        assertTrue(src.selectedMovies(emptySet()).isEmpty())
+        assertEquals(0, server.requestCount)
+        val rows = src.selectedMovies(linkedSetOf("7", "19"))
+        assertEquals(listOf("7", "19"), requested.toList())
+        assertEquals(listOf("7", "19"), rows.map { it.categoryRemoteId })
+    }
+
     @After fun tearDown() = server.shutdown()
 
     private val base get() = server.url("/").toString().trimEnd('/')

@@ -206,14 +206,28 @@ class XtreamSource(
         category: (T) -> String?, convert: (T, String) -> R?,
     ): List<R> {
         val result = ArrayList<R>()
+        val received = HashSet<String>()
         for (id in ids) {
+            if (id in received) continue
             var ignored = false
             val rows = mappedList(action, serializer, "category_id" to id) { row ->
                 val actual = category(row)?.takeIf { it.isNotBlank() } ?: id
                 if (actual != id) ignored = true
-                if (actual in ids) convert(row, actual) else null
+                if (actual in ids) {
+                    received.add(actual)
+                    convert(row, actual)
+                } else null
             }
             result.addAll(rows)
+            // A mixed response is not proof that the panel supplied every selected group.
+            // Avoid repeated full downloads and fail safely if its answer is ambiguous.
+            if (ignored && ids.size > 1 && !received.containsAll(ids)) {
+                val complete = mappedList(action, serializer) { row ->
+                    val actual = category(row)
+                    if (actual != null && actual in ids) convert(row, actual) else null
+                }
+                return result + complete
+            }
             if (ignored) break
         }
         return result
