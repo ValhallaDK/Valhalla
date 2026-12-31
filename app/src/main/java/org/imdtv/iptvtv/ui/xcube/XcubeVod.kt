@@ -150,6 +150,9 @@ fun XcubeVod(vm: VodViewModel, card: XcubeCard, onOpen: (VodItem) -> Unit, onUse
                 horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (matches?.isEmpty() == true) item { Text(stringResource(R.string.vod_no_matches), fontSize = 14.sp, color = Color.White) }
                 items(shown, key = { it.id }) { v ->
+                    if (matches == null && v.id == grid.getOrNull(grid.size - 15)?.id) {
+                        LaunchedEffect(selected?.id, grid.size) { vm.moreGridItems(selected?.id, grid.size) }
+                    }
                     Poster(v, if (v.id == restoreId) Modifier.focusRequester(restore) else Modifier,
                         onFocused = { vm.focused.value = v }, onClick = { onOpen(v) })
                 }

@@ -412,12 +412,12 @@ abstract class MovieDao {
     abstract fun observeByCategory(categoryId: Long): Flow<List<MovieEntity>>
     /** [sort]: a [org.imdtv.iptvtv.data.settings.VodSort] name; PLAYLIST = the provider's order (first seen, by id). */
     @Query("""SELECT * FROM movie WHERE categoryId = :categoryId
-              ORDER BY CASE :sort WHEN 'AZ' THEN name END, CASE :sort WHEN 'ADDED' THEN addedAt END DESC, id LIMIT :limit""")
-    abstract suspend fun inCategory(categoryId: Long, limit: Int, sort: String): List<MovieEntity>
+              ORDER BY CASE :sort WHEN 'AZ' THEN name END, CASE :sort WHEN 'ADDED' THEN addedAt END DESC, id LIMIT :limit OFFSET :offset""")
+    abstract suspend fun inCategory(categoryId: Long, limit: Int, sort: String, offset: Int = 0): List<MovieEntity>
     /** #134: All as one list, over the shown categories. */
     @Query("""SELECT * FROM movie WHERE categoryId IN (:categoryIds)
-              ORDER BY CASE :sort WHEN 'AZ' THEN name END, CASE :sort WHEN 'ADDED' THEN addedAt END DESC, id LIMIT :limit""")
-    abstract suspend fun inCategories(categoryIds: List<Long>, limit: Int, sort: String): List<MovieEntity>
+              ORDER BY CASE :sort WHEN 'AZ' THEN name END, CASE :sort WHEN 'ADDED' THEN addedAt END DESC, id LIMIT :limit OFFSET :offset""")
+    abstract suspend fun inCategories(categoryIds: List<Long>, limit: Int, sort: String, offset: Int = 0): List<MovieEntity>
     @Query("SELECT * FROM movie WHERE id IN (:ids)") abstract suspend fun byIds(ids: List<Long>): List<MovieEntity>
     @Query(
         """SELECT m.id, m.name, NULL AS customName, NULL AS number, m.categoryId FROM movie m
@@ -465,12 +465,12 @@ abstract class SeriesDao {
     @Query("SELECT * FROM series WHERE categoryId = :categoryId ORDER BY name")
     abstract fun observeByCategory(categoryId: Long): Flow<List<SeriesEntity>>
     @Query("""SELECT * FROM series WHERE categoryId = :categoryId
-              ORDER BY CASE :sort WHEN 'AZ' THEN name END, CASE :sort WHEN 'ADDED' THEN addedAt END DESC, id LIMIT :limit""")
-    abstract suspend fun inCategory(categoryId: Long, limit: Int, sort: String): List<SeriesEntity>
+              ORDER BY CASE :sort WHEN 'AZ' THEN name END, CASE :sort WHEN 'ADDED' THEN addedAt END DESC, id LIMIT :limit OFFSET :offset""")
+    abstract suspend fun inCategory(categoryId: Long, limit: Int, sort: String, offset: Int = 0): List<SeriesEntity>
     /** #134: All as one list, over the shown categories. */
     @Query("""SELECT * FROM series WHERE categoryId IN (:categoryIds)
-              ORDER BY CASE :sort WHEN 'AZ' THEN name END, CASE :sort WHEN 'ADDED' THEN addedAt END DESC, id LIMIT :limit""")
-    abstract suspend fun inCategories(categoryIds: List<Long>, limit: Int, sort: String): List<SeriesEntity>
+              ORDER BY CASE :sort WHEN 'AZ' THEN name END, CASE :sort WHEN 'ADDED' THEN addedAt END DESC, id LIMIT :limit OFFSET :offset""")
+    abstract suspend fun inCategories(categoryIds: List<Long>, limit: Int, sort: String, offset: Int = 0): List<SeriesEntity>
     @Query("SELECT * FROM series WHERE id IN (:ids)") abstract suspend fun byIds(ids: List<Long>): List<SeriesEntity>
     @Query(
         """SELECT s.id, s.name, NULL AS customName, NULL AS number, s.categoryId FROM series s

@@ -213,13 +213,18 @@ fun VodHomeScreen(vm: VodViewModel, nav: @Composable () -> Unit, onOpen: (VodIte
                 } }
             } else if (gridCat != null || allOneList) Column {
                 // The category's name, styled like a row title, stays above the grid while it scrolls.
-                Text(gridCat?.name ?: stringResource(if (kind == Kind.MOVIE) R.string.vod_all_movies else R.string.vod_all_series), fontSize = 14.sp, lineHeight = 18.sp,
+                val total = cats.find { it.category.id == gridCat?.id }?.count
+                val heading = gridCat?.name ?: stringResource(if (kind == Kind.MOVIE) R.string.vod_all_movies else R.string.vod_all_series)
+                Text(if (total != null) "$heading  ·  $total" else heading, fontSize = 14.sp, lineHeight = 18.sp,
                     maxLines = 1, fontWeight = FontWeight.SemiBold, color = Color.White, modifier = Modifier.height(ROW_TITLE))
                 androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides rowToTop) { LazyVerticalGrid(GridCells.Fixed(7), verticalArrangement = Arrangement.spacedBy(14.dp),
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 8.dp, top = 6.dp, end = 42.dp, bottom = 20.dp),
                     state = gridState, modifier = Modifier.fillMaxSize().offset(x = (-8).dp)) {
                     val home = back?.index?.takeIf { it < grid.size } ?: 0
                     itemsIndexed(grid, key = { _, it -> it.id }) { i, item ->
+                        if (i == grid.size - 28) LaunchedEffect(gridCat?.id, grid.size) {
+                            vm.moreGridItems(gridCat?.id, grid.size)
+                        }
                         if (i == home) claim()
                         Poster(item, Modifier.then(if (i == home) Modifier.focusRequester(firstItem) else Modifier)
                             .onPreviewKeyEvent { i % 7 == 0 && railLeft(it) },
@@ -246,7 +251,7 @@ fun VodHomeScreen(vm: VodViewModel, nav: @Composable () -> Unit, onOpen: (VodIte
                         val items by if (cont) vm.continueWatching.collectAsStateWithLifecycle()
                             else produceState<List<VodItem>?>(null, rc) { value = vm.inCategory(rc.category.id, ROW_SHOWN + 1) }
                         val rows by vm.progress.collectAsStateWithLifecycle()
-                        PosterRow(rc.category.name.ifEmpty { stringResource(R.string.vod_uncategorised) }, items, firstItem.takeIf { back == null && i == 0 && favs.isEmpty() }, vm, onOpen, openRail, claim,
+                        PosterRow(rc.category.name.ifEmpty { stringResource(R.string.vod_uncategorised) } + "  ·  ${rc.count}", items, firstItem.takeIf { back == null && i == 0 && favs.isEmpty() }, vm, onOpen, openRail, claim,
                             progress = { if (cont) progressFraction(it, rows) else null }, poster = poster, gap = gap, sideways = sideways,
                             back = back?.takeIf { it.row == rc.category.id }?.index?.let { it to firstItem }, onOpened = { opened(rc.category.id, it, rows = true) },
                             onMore = { vm.gridCategory.value = rc.category })
@@ -319,6 +324,37 @@ private fun PosterRow(title: String, items: List<VodItem>?, focus: FocusRequeste
     // [back]: the poster opened before (#55) takes the screen's first focus, with the row scrolled to it.
     val target = (back?.first ?: 0).let { if (items != null) it.coerceAtMost(items.lastIndex.coerceAtLeast(0)) else it }
     val req = back?.second ?: focus
+    if (onMore != null) {
+        // Keep both rows in the same LazyColumn item. Arrow Down stays inside the category.
+        val visible = items?.take(ROW_SHOWN) ?: List(ROW_SHOWN) { null }
+        val count = visible.size + if (items != null && items.size > ROW_SHOWN) 1 else 0
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(end = 42.dp, bottom = gap)) {
+            val h = minOf(poster, 90.dp, ((maxWidth - 11.dp * (COLUMNS - 1)) / COLUMNS - 6.dp) * 1.5f)
+                .coerceAtLeast(36.dp)
+            Column {
+                Text(title, fontSize = 14.sp, lineHeight = 18.sp, maxLines = 1, fontWeight = FontWeight.SemiBold,
+                    color = Color.White, modifier = Modifier.height(ROW_TITLE))
+                for (start in 0 until count step COLUMNS) {
+                    Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(11.dp)) {
+                        for (i in start until minOf(start + COLUMNS, count)) {
+                            if (i == visible.size) {
+                                SeeMore(h, onMore)
+                            } else {
+                                val item = visible[i]
+                                if (i == target && req != null) claim()
+                                Poster(item, Modifier.then(if (i == target && req != null) Modifier.focusRequester(req) else Modifier)
+                                    .onPreviewKeyEvent { i == start && railLeft(it) },
+                                    progress = item?.let(progress), height = h,
+                                    onFocused = { item?.let { vm.focused.value = it } },
+                                    onClick = { item?.let { onOpened(i); onOpen(it) } })
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
     val rowState = androidx.compose.foundation.lazy.rememberLazyListState(target)
     // A row still loading has only placeholders: scroll to the opened poster once its titles are in.
     if (back != null) LaunchedEffect(items != null) { if (items != null) rowState.scrollToItem(target) }
@@ -333,23 +369,22 @@ private fun PosterRow(title: String, items: List<VodItem>?, focus: FocusRequeste
             // While loading (null) the row shows focusable placeholders: an empty row has nothing to focus, so a fast
             // Down made the focus search lay out every remaining row in one key event (ANR). Keyed by position so the
             // placeholder that has focus becomes the real poster in the same slot and keeps it.
-            itemsIndexed((if (onMore != null) items?.take(ROW_SHOWN) else items) ?: List(PLACEHOLDERS) { null }, key = { i, _ -> i }) { i, item ->
+            itemsIndexed(items ?: List(PLACEHOLDERS) { null }, key = { i, _ -> i }) { i, item ->
                 if (i == target && req != null) claim()
                 Poster(item, Modifier.then(if (i == target && req != null) Modifier.focusRequester(req) else Modifier)
                     .onPreviewKeyEvent { i == 0 && railLeft(it) },
                     progress = item?.let(progress), height = poster, onFocused = { item?.let { vm.focused.value = it } }, onClick = { item?.let { onOpened(i); onOpen(it) } })
             }
-            // User, 21 Dec: a row stops at six posters and a See More card opens the whole category (less to lay out per row).
-            if (onMore != null && items != null && items.size > ROW_SHOWN) item(key = "more") { SeeMore(poster, onMore) }
         }
         }
     }
 }
 
 /** Posters a row shows before its See More card. */
-private const val ROW_SHOWN = 6
+private const val COLUMNS = 8
+private const val ROW_SHOWN = 2 * COLUMNS - 1
 
-/** The see-through card after a row's sixth poster: an arrow and See More, the size of a poster. */
+/** The see-through card after the preview: an arrow and See More, the size of a poster. */
 @Composable
 private fun SeeMore(height: androidx.compose.ui.unit.Dp, onClick: () -> Unit) {
     val width = height * 2 / 3

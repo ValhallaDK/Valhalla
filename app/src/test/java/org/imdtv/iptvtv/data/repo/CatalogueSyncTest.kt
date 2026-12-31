@@ -51,6 +51,21 @@ class CatalogueSyncTest {
         assertEquals(2102, after.last().number)
     }
 
+    @Test fun categoryPagesReachPastSixHundredWithDuplicateTitles() = runTest {
+        val p = db.insertTestProvider()
+        val src = FakeSource(
+            vodCats = listOf(org.imdtv.iptvtv.data.model.Category("9", "Films", Kind.MOVIE)),
+            movieList = (1..731).map { Movie("$it", "9", "Film", null, 2020, null, "http://h/$it") })
+        sync.sync(p, src)
+        val id = db.categoryDao().byRemoteIds(p, Kind.MOVIE).single().id
+        for (sort in listOf("AZ", "ADDED", "PLAYLIST")) {
+            val pages = (0 until 731 step 140).flatMap { db.movieDao().inCategory(id, 140, sort, it) }
+            assertEquals(731, pages.map { it.id }.distinct().size)
+            assertEquals(pages.sortedBy { it.id }, pages)
+            assertTrue(db.movieDao().inCategory(id, 140, sort, 731).isEmpty())
+        }
+    }
+
     @Test fun categoryDiscoveryPrecedesItemsAndPreservesSavedChoices() = runTest {
         val p = db.insertTestProvider()
         db.providerDao().setSetupPhase(p, org.imdtv.iptvtv.data.db.SETUP_CHOOSE)

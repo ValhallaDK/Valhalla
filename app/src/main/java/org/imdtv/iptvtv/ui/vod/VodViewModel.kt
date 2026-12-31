@@ -248,12 +248,58 @@ class VodViewModel(private val app: Application) : AndroidViewModel(app) {
     }
     /** #134: All shows one grid (Settings › Movies & Series › All as one list). */
     val allOneList: StateFlow<Boolean> = c.settings.settings.map { it.vodAllOneList }.distinctUntilChanged().stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    private val pageRequest = MutableStateFlow<Pair<Long?, Int>?>(null)
+
+    fun moreGridItems(categoryId: Long?, loaded: Int) {
+        if (gridCategory.value?.id == categoryId) pageRequest.value = categoryId to loaded
+    }
+
+    /** Fetch the next block only as the viewport approaches it. A category change cancels its old reader. */
     val grid: StateFlow<List<VodItem>> = combine(gridCategory, allOneList, categories) { cat, one, cats -> Triple(cat, one, cats) }
-        .flatMapLatest { (cat, one, cats) -> if (cat?.id == CONTINUE_ID) continueWatching else kotlinx.coroutines.flow.flow {
-            emit(cat?.let { inCategory(it.id, GRID_LIMIT) } ?: if (one) inCategories(cats.map { it.category.id }.filter { it >= 0 }) else emptyList())
-        } }
+        .flatMapLatest { (cat, one, cats) ->
+            when {
+                cat?.id == CONTINUE_ID -> continueWatching
+                cat == null && !one -> flowOf(emptyList())
+                cat != null && cat.id < 0 -> kotlinx.coroutines.flow.flow { emit(inCategory(cat.id, GRID_LIMIT)) }
+                else -> kotlinx.coroutines.flow.flow {
+                    val k = cat?.kind ?: kind.value
+                    val sort = c.settings.settings.first().vodSort.name
+                    val ids = cats.map { it.category.id }.filter { it >= 0 }
+                    val seen = HashSet<Long>()
+                    var offset = 0
+                    var loaded = emptyList<VodItem>()
+                    val previous = maxOf(gridSnapshot(cat?.id, k), pageRequest.value?.takeIf { it.first == cat?.id }?.second ?: 0)
+                    while (true) {
+                        val page = if (k == Kind.MOVIE) {
+                            val dao = c.db.movieDao()
+                            when {
+                                cat != null -> dao.inCategory(cat.id, PAGE_SIZE, sort, offset)
+                                ids.isEmpty() -> emptyList()
+                                else -> dao.inCategories(ids, PAGE_SIZE, sort, offset)
+                            }.map { it.item() }
+                        } else {
+                            val dao = c.db.seriesDao()
+                            when {
+                                cat != null -> dao.inCategory(cat.id, PAGE_SIZE, sort, offset)
+                                ids.isEmpty() -> emptyList()
+                                else -> dao.inCategories(ids, PAGE_SIZE, sort, offset)
+                            }.map { it.item() }
+                        }
+                        offset += page.size
+                        loaded = loaded + page.filter { seen.add(it.id) }
+                        if (loaded.size < previous && page.size == PAGE_SIZE) continue
+                        emit(loaded)
+                        if (page.size < PAGE_SIZE) break
+                        pageRequest.first { it != null && it.first == cat?.id && it.second >= loaded.size }
+                    }
+                }
+            }
+        }
         .flowOn(kotlinx.coroutines.Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    private fun gridSnapshot(id: Long?, k: Kind): Int =
+        reopen?.takeIf { it.kind == k && it.gridId == id }?.index?.plus(1) ?: 0
 
     /** The in-category search bar's text; [matches] null = no query, show the normal rows/grid. */
     val query = MutableStateFlow("")
@@ -527,6 +573,7 @@ class VodViewModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     companion object {
+        const val PAGE_SIZE = 140
         const val ROW_LIMIT = 30
         const val GRID_LIMIT = 600
         /** The Continue watching pseudo-category (not a row in the category table). */
