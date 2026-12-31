@@ -147,8 +147,9 @@ class EpgRefreshWorker(context: Context, params: WorkerParameters) : CoroutineWo
                     !changed && (sameDays && (s.lastFetched ?: 0) >= queued ||
                     sameDays && automatic && recentlyImported(s.lastFetched, started))
             })
+            val plan = panel?.takeIf { todo.isNotEmpty() }?.let { c.epgMatcher.panelPlan(it, visible) }
             val wantedForRun = if (todo.isEmpty()) null else kotlinx.coroutines.withContext(org.imdtv.iptvtv.data.epg.GuideWork) {
-                c.epgMatcher.wanted(p.id, visible, manualLinks)
+                c.epgMatcher.wanted(p.id, visible, manualLinks, plan)
             }
             for ((i, s) in todo.withIndex()) {
                 val name = if (panel != null) "Xtream" else s.name ?: android.net.Uri.parse(s.url).host ?: ""
@@ -180,8 +181,8 @@ class EpgRefreshWorker(context: Context, params: WorkerParameters) : CoroutineWo
             }
             if (!changed && (overdueOnly || automatic) && failed - failedBefore == todo.size) continue // nothing new to match
             val t = System.currentTimeMillis()
-            stage(GuideStage.MATCHING, "", 0, 0, started)
-            val m = c.epgMatcher.rematch(p.id, mode)
+            stage(GuideStage.MATCHING, "", 0, 0, t)
+            val m = c.epgMatcher.rematch(p.id, mode, plan = plan?.takeIf { failed == failedBefore })
             Log.i(EpgImporter.TAG, "Provider ${p.id}: ${m.matched} matched (${m.borrowed} borrowed), ${m.unmatched} unmatched in ${System.currentTimeMillis() - t} ms")
             if (scopeSynced && failed == failedBefore) scopes.edit().putString(scopeKey, scope).apply()
         }

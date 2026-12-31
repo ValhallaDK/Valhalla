@@ -34,6 +34,36 @@ class EpgMatcherTest {
 
     @After fun tearDown() { db.close() }
 
+    @Test fun panelReusesSelectedCandidatesOnceAndInvalidatesThemOnChange() = runTest {
+        val src = source(0)
+        val a = channel("a", "Example", "direct")
+        val b = channel("b", "Example")
+        val panel = db.epgDao().sources(p).single()
+        val matcher = EpgMatcher(db, exclusiveGuide = { db.epgDao().source(src) })
+        val shown = db.channelDao().shownIdentitiesForGuide(p)
+        val plan = matcher.panelPlan(panel, shown)
+        val choose = matcher.wanted(p, shown, emptyList(), plan)
+        val rows = listOf("direct" to "Another", "name" to "Example", "unused" to "Other")
+        assertEquals(setOf("direct", "name"), choose(rows))
+        assertEquals(1, plan.candidates.size)
+        val updated = panel.copy(gen = panel.gen + 1)
+        db.epgDao().updateSource(updated)
+        val channels = db.channelDao().shownForGuide(p)
+        assertEquals(true, plan.appliesTo(updated, plan.rules, channels))
+        assertEquals(false, plan.appliesTo(panel, plan.rules, channels))
+        assertEquals(false, plan.appliesTo(updated, plan.rules, channels.drop(1)))
+        assertEquals("name", plan.resolve(channels.single { it.id == a },
+            setOf(org.imdtv.iptvtv.data.db.ProgrammeEntity.key(src, "name")))?.xmltvId)
+        matcher.rematch(p, borrow = false, plan = plan)
+        assertEquals("direct", link(a)?.xmltvId)
+        assertEquals("name", link(b)?.xmltvId)
+        // The next generation must read its own guide, even if the caller still has the old plan.
+        db.epgDao().updateSource(updated.copy(gen = updated.gen + 1))
+        xmltv(src, "new", "Example")
+        matcher.rematch(p, borrow = false, plan = plan)
+        assertEquals("new", link(b)?.xmltvId)
+    }
+
     @Test fun exclusivePanelWinsEvenWhenOnlyCommunityGuidesWereEnabled() = runTest {
         val other = source(0)
         val panel = source(1)

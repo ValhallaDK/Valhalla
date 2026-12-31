@@ -57,16 +57,42 @@ class EpgMatcher(
     private val ownUrls: suspend (Long) -> Set<String>? = { null },
 ) {
 
-    suspend fun rematch(providerId: Long, mode: List<GuideKind>? = null, borrow: Boolean? = null): MatchResult {
+    /** Scoped to one import. Keep only the selected names' candidates, never the full name index. */
+    class PanelPlan internal constructor(
+        internal val source: EpgSourceEntity,
+        internal val rules: List<org.imdtv.iptvtv.data.db.NameRuleEntity>,
+        internal val identities: Map<Long, GuideChannelIdentity>,
+    ) {
+        internal val candidates = HashMap<String, List<String>>()
+        internal var direct = emptySet<String>()
+        internal var ready = false
+        internal fun appliesTo(panel: EpgSourceEntity?, current: List<org.imdtv.iptvtv.data.db.NameRuleEntity>, channels: List<ChannelEntity>) =
+            ready && panel != null && panel.id == source.id && panel.url == source.url &&
+                panel.gen == source.gen + 1 && current == rules && channels.size == identities.size &&
+                channels.all { c -> identities[c.id]?.let { it.name == c.name && it.tvgId == c.tvgId } == true }
+
+        internal fun resolve(c: ChannelEntity, live: Set<String>): EpgLinkEntity? {
+            fun airing(id: String) = ProgrammeEntity.key(source.id, id) in live
+            val id = c.tvgId?.takeIf { it in direct }
+            val names = candidates[c.name].orEmpty()
+            val chosen = id?.takeIf(::airing) ?: names.firstOrNull(::airing) ?: id ?: names.firstOrNull() ?: return null
+            return EpgLinkEntity(c.id, source.id, chosen, manual = false)
+        }
+    }
+
+    suspend fun panelPlan(source: EpgSourceEntity, shown: List<GuideChannelIdentity>) =
+        PanelPlan(source, db.ruleDao().nameRules(source.providerId), shown.associateBy { it.id })
+
+    suspend fun rematch(providerId: Long, mode: List<GuideKind>? = null, borrow: Boolean? = null, plan: PanelPlan? = null): MatchResult {
         val s = settings()
-        return rematchWith(providerId, mode ?: s.guideOrder, borrow ?: s.borrowSiblingGuide, s.guidesOff)
+        return rematchWith(providerId, mode ?: s.guideOrder, borrow ?: s.borrowSiblingGuide, s.guidesOff, plan)
     }
 
     /**
      * Matching (~46k channels, tens of seconds on a TV box) runs outside any transaction, so user writes (favourites,
      * rename, manual links) aren't queued behind it; only replacing the automatic links is one short transaction.
      */
-    private suspend fun rematchWith(providerId: Long, mode: List<GuideKind>, borrow: Boolean, off: Set<String>): MatchResult = withContext(GuideWork) {
+    private suspend fun rematchWith(providerId: Long, mode: List<GuideKind>, borrow: Boolean, off: Set<String>, plan: PanelPlan?): MatchResult = withContext(GuideWork) {
         val epg = db.epgDao()
         val channels = db.channelDao().shownForGuide(providerId)
         if (channels.isEmpty()) {
@@ -75,9 +101,11 @@ class EpgMatcher(
         }
         val clock = System.currentTimeMillis(); val phases = StringBuilder()
         fun phase(name: String) { phases.append(" $name=${System.currentTimeMillis() - clock}") }
-        val normaliser = NameNormaliser(db.ruleDao().nameRules(providerId))
+        val rules = db.ruleDao().nameRules(providerId)
+        val normaliser = NameNormaliser(rules)
         val own = ownUrls(providerId)
         val panel = exclusiveGuide(providerId)
+        val reuse = plan?.takeIf { it.appliesTo(panel, rules, channels) }
         val sources = if (panel != null) listOf(panel) else selectSources(epg.sources(providerId), mode, own, off)
         val openSource = sources.indices.filter { guideKindOf(sources[it], own) == GuideKind.OPEN_SOURCE }
         val openSourceIds = openSource.mapTo(HashSet()) { sources[it].id }
@@ -86,7 +114,7 @@ class EpgMatcher(
         val ids = ArrayList<Pair<Long, Set<String>>>(sources.size)
         val names = ArrayList<NameIndex>(sources.size)
         val guideNames = HashMap<String, MutableList<String>>() // what the other guides call their channels, by programme key
-        for (s in sources) {
+        if (reuse == null) for (s in sources) {
             val rows = epg.channels(s.id)
             ids += s.id to rows.mapTo(HashSet()) { it.xmltvId }
             names += indexOf(s.id, rows.map { it.xmltvId to it.displayName }, normaliser)
@@ -105,8 +133,8 @@ class EpgMatcher(
             return byGuideName[key]
         }
 
-        phase("index")
-        val manualLinks = epg.links(providerId).filter { it.manual }
+        phase(if (reuse != null) "reused" else "index")
+        val manualLinks = epg.manualLinks(providerId)
         val manual = manualLinks.mapTo(HashSet()) { it.channelId }
         // One low-priority thread (GuideWork), not every core: on every core it starved a playing stream.
         val links = ArrayList<EpgLinkEntity>(channels.size)
@@ -116,6 +144,10 @@ class EpgMatcher(
         for ((i, c) in channels.withIndex()) {
             if (i % 256 == 0) ensureActive()
             if (c.id in manual) continue
+            if (reuse != null) {
+                reuse.resolve(c, live)?.let(links::add)
+                continue
+            }
             val identity = c.name to c.tvgId
             if (identity in resolved) {
                 resolved[identity]?.let { links += it.copy(channelId = c.id) }
@@ -191,10 +223,38 @@ class EpgMatcher(
         wanted(providerId, db.channelDao().shownIdentitiesForGuide(providerId), db.epgDao().manualLinks(providerId))
 
     /** Reuse the exact selection captured by the worker, so an input change during a download cannot publish the wrong scope. */
-    suspend fun wanted(providerId: Long, shown: List<GuideChannelIdentity>, manual: List<EpgLinkEntity>): (List<Pair<String, String>>) -> Set<String> {
+    suspend fun wanted(providerId: Long, shown: List<GuideChannelIdentity>, manual: List<EpgLinkEntity>, plan: PanelPlan? = null): (List<Pair<String, String>>) -> Set<String> {
         val normaliser = NameNormaliser(db.ruleDao().nameRules(providerId))
         val manualIds = manual.flatMap { listOfNotNull(it.xmltvId, it.fillXmltvId) }.filter { it.isNotBlank() }.toHashSet()
         if (shown.isEmpty()) return { rows -> rows.mapNotNullTo(HashSet()) { it.first.takeIf(manualIds::contains) } }
+        if (plan != null) {
+            val names = shown.mapTo(LinkedHashSet()) { it.name }
+            val ids = shown.mapNotNullTo(HashSet()) { it.tvgId?.takeIf(String::isNotBlank) }
+            val panelNormaliser = NameNormaliser(plan.rules)
+            return { rows ->
+                val out = HashSet<String>()
+                val available = HashSet<String>()
+                for ((id, _) in rows) {
+                    if (id in ids) available += id
+                    if (id in manualIds) out += id
+                }
+                plan.direct = available
+                out += available
+                val index = indexOf(plan.source.id, rows, panelNormaliser)
+                for (name in names) {
+                    val k = NameKeys(name, panelNormaliser)
+                    // Exact names beat abbreviations. Use typo matching only without a stronger match.
+                    val primary = primaryId(k, index)
+                    val matches = if (primary != null) listOf(primary) else shortIds(k, index).ifEmpty {
+                        listOfNotNull(k.compact?.let(index::nearId))
+                    }
+                    plan.candidates[name] = matches
+                    out.addAll(matches)
+                }
+                plan.ready = true
+                out
+            }
+        }
         // Also the names their guides have for them, as [rematch] looks pictures up by those too.
         val keys = (shown.map { it.name } + db.epgDao().linkedGuideNames(providerId)).distinct().map { NameKeys(it, normaliser) }
         val direct = shown.mapNotNullTo(HashSet()) { it.tvgId?.takeIf(String::isNotBlank) } + manualIds
@@ -258,11 +318,16 @@ class EpgMatcher(
         nameId(k, n, live)?.let { EpgLinkEntity(c.id, n.sourceId, it, manual = false) }
 
     /** [live]: programme keys on air now; of one name's variants the first on air wins (UK1's "SkySp Racing" is empty, "… HD" isn't). */
-    private fun nameId(k: NameKeys, n: NameIndex, live: Set<String> = emptySet()): String? {
+    private fun primaryId(k: NameKeys, n: NameIndex): String? {
         val ruled = k.ruled ?: return null
         return n.exact[k.exact]
             ?: n.ruled[ruled]?.let { cands -> (cands.firstOrNull { it.plusOne == k.plusOne } ?: cands.first()).xmltvId }
             ?: k.compact?.let { n.compact[it] }
+    }
+
+    private fun nameId(k: NameKeys, n: NameIndex, live: Set<String> = emptySet()): String? {
+        if (k.ruled == null) return null
+        return primaryId(k, n)
             // Last for this source: shortened words, when exactly one guide name fits ("SkySp Golf" and "SkySp Golf HD" are one name).
             ?: shortIds(k, n).let { ids -> ids.firstOrNull { ProgrammeEntity.key(n.sourceId, it) in live } ?: ids.firstOrNull() }
     }
