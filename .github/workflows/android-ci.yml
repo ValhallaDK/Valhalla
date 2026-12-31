@@ -4,14 +4,14 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main, 'valhalla/bootstrap']
+    branches: [main]
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: android-ci-${{ github.head_ref || github.ref_name }}
+  group: android-ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
