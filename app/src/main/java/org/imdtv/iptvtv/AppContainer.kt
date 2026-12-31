@@ -142,10 +142,10 @@ class AppContainer(context: Context) {
     }
     val parental by lazy { org.imdtv.iptvtv.data.parental.ParentalGate(settings) }
     val epgImporter: EpgImporter by lazy { EpgImporter(db, iptvHttp, XmltvParser(), wanted = { epgMatcher.wanted(it) }) }
-    val epgMatcher: EpgMatcher by lazy { EpgMatcher(db, settings = { settings.settings.first() }, ownUrls = { providerRepository.playlistGuideUrls(it) }) }
+    val epgMatcher: EpgMatcher by lazy { EpgMatcher(db, settings = { settings.settings.first() }, exclusiveGuide = { providerRepository.xtreamGuide(it) }, ownUrls = { providerRepository.playlistGuideUrls(it) }) }
     val epgShare: EpgShareSources by lazy {
         // Only countries the user selected for live TV; the UI language is independent.
-        EpgShareSources(db) { url ->
+        EpgShareSources(db, allowProvider = { db.providerDao().get(it)?.type != org.imdtv.iptvtv.data.db.ProviderType.XTREAM }) { url ->
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 org.imdtv.iptvtv.data.epg.retryNetwork(url) {
                     http.newCall(okhttp3.Request.Builder().url(url).build()).withCancellableResponse { r ->

@@ -53,6 +53,7 @@ class EpgMatcher(
     private val settings: suspend () -> AppSettings = { AppSettings() },
     private val now: () -> Long = System::currentTimeMillis,
     /** The guide URLs the playlist supplies, which tell Playlist from Your EPG sources; null = not known (all Playlist). */
+    private val exclusiveGuide: suspend (Long) -> EpgSourceEntity? = { null },
     private val ownUrls: suspend (Long) -> Set<String>? = { null },
 ) {
 
@@ -76,7 +77,8 @@ class EpgMatcher(
         fun phase(name: String) { phases.append(" $name=${System.currentTimeMillis() - clock}") }
         val normaliser = NameNormaliser(db.ruleDao().nameRules(providerId))
         val own = ownUrls(providerId)
-        val sources = selectSources(epg.sources(providerId), mode, own, off)
+        val panel = exclusiveGuide(providerId)
+        val sources = if (panel != null) listOf(panel) else selectSources(epg.sources(providerId), mode, own, off)
         val openSource = sources.indices.filter { guideKindOf(sources[it], own) == GuideKind.OPEN_SOURCE }
         val openSourceIds = openSource.mapTo(HashSet()) { sources[it].id }
 

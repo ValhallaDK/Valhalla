@@ -123,7 +123,14 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
 
     val providers: StateFlow<List<ProviderEntity>> = kotlinx.coroutines.flow.combine(c.db.providerDao().observeAll(), c.settings.settings.map { it.playlistOrder }) { l, o -> l.inPlaylistOrder(o) }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
-    fun sources(providerId: Long): Flow<List<EpgSourceEntity>> = c.db.epgDao().observeSources(providerId)
+    fun sources(providerId: Long): Flow<List<EpgSourceEntity>> =
+        c.db.epgDao().observeSources(providerId).map { rows ->
+            val p = c.db.providerDao().get(providerId)
+            if (p == null || p.type != org.imdtv.iptvtv.data.db.ProviderType.XTREAM) rows else {
+                val url = c.providerRepository.ownEpgUrls(p).single()
+                rows.filter { it.url == url && it.origin != org.imdtv.iptvtv.data.db.ORIGIN_EPGSHARE }.take(1)
+            }
+        }.flowOn(kotlinx.coroutines.Dispatchers.IO)
 
     /** The active playlist's EPG sources (TV guide page). */
     val activeSources: StateFlow<List<EpgSourceEntity>> by lazy { perProvider(emptyList()) { sources(it) } } // providerId is declared below

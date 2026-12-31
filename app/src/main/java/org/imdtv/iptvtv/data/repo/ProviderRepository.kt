@@ -154,7 +154,7 @@ class ProviderRepository(
     suspend fun update(p: ProviderEntity) = db.withTransaction {
         val old = db.providerDao().get(p.id) ?: return@withTransaction
         db.providerDao().update(p)
-        if (p.epgOverrideUrls.isNotEmpty()) return@withTransaction
+        if (p.type != org.imdtv.iptvtv.data.db.ProviderType.XTREAM && p.epgOverrideUrls.isNotEmpty()) return@withTransaction
         val moved = sourceFor(old).epgUrls().zip(sourceFor(p).epgUrls()).toMap()
         db.epgDao().sources(p.id).forEach { s -> moved[s.url]?.takeIf { it != s.url }?.let { db.epgDao().setUrl(s.id, it) } }
     }
@@ -179,7 +179,27 @@ class ProviderRepository(
     /** [s] percent-encoded as a URL path segment, the way the saved links were built. */
     private fun segment(s: String) = "http://x/".toHttpUrl().newBuilder().addPathSegment(s).build().encodedPath.removePrefix("/")
 
+    /** Null leaves non-Xtream playlists on their normal source selection policy.
+     * Resolve against the provider URL, never a lookalike xmltv.php from another account.
+     * Existing source settings stay intact. Detach stale links before waiting for the network.
+     */
+    suspend fun xtreamGuide(providerId: Long): EpgSourceEntity? = db.withTransaction {
+        val p = db.providerDao().get(providerId) ?: return@withTransaction null
+        if (p.type != org.imdtv.iptvtv.data.db.ProviderType.XTREAM) return@withTransaction null
+        val url = ownEpgUrls(p).single()
+        val dao = db.epgDao()
+        val panel = dao.sources(providerId).firstOrNull {
+            it.url == url && it.origin != org.imdtv.iptvtv.data.db.ORIGIN_EPGSHARE
+        } ?: EpgSourceEntity(providerId = providerId, url = url, priority = 0).let {
+            it.copy(id = dao.insertSource(it))
+        }
+        dao.unlinkOtherGuides(providerId, panel.id)
+        dao.clearSupplementalGuides(providerId)
+        panel
+    }
+
     suspend fun addEpgSource(providerId: Long, url: String, name: String?) {
+        if (db.providerDao().get(providerId)?.type == org.imdtv.iptvtv.data.db.ProviderType.XTREAM) return
         val priority = (db.epgDao().sources(providerId).maxOfOrNull { it.priority } ?: -1) + 1
         db.epgDao().insertSource(EpgSourceEntity(providerId = providerId, url = url, priority = priority, name = name))
     }
@@ -202,7 +222,7 @@ class ProviderRepository(
 
     /** Inserts the provider with its EPG sources and default name rules; becomes active if none is. */
     suspend fun add(p: ProviderEntity): Long {
-        val epgUrls = p.epgOverrideUrls.ifEmpty { sourceFor(p).epgUrls() }
+        val epgUrls = if (p.type == org.imdtv.iptvtv.data.db.ProviderType.XTREAM) ownEpgUrls(p) else p.epgOverrideUrls.ifEmpty { sourceFor(p).epgUrls() }
         val id = db.withTransaction {
             val id = db.providerDao().insert(p.copy(id = 0))
             epgUrls.forEachIndexed { i, url ->

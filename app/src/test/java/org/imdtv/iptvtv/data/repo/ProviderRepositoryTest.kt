@@ -41,6 +41,29 @@ class ProviderRepositoryTest {
         afterSync = afterSync,
     )
 
+    @Test fun xtreamIgnoresOverridesAndDropsStaleLinksWithoutAffectingM3u() = runTest {
+        val r = repo()
+        val p = r.add(provider("panel", "http://other/xmltv.php").copy(type = ProviderType.XTREAM, password = "test"))
+        val dao = db.epgDao()
+        val panel = dao.sources(p).single()
+        assertEquals("http://h/xmltv.php?password=test", panel.url)
+        fill(p)
+        val id = db.channelDao().byProvider(p).single().id
+        val other = dao.insertSource(panel.copy(id = 0, url = "http://other/xmltv.php", priority = 1))
+        dao.upsertLinks(listOf(EpgLinkEntity(id, other, "stale", true)))
+        assertEquals(panel.id, r.xtreamGuide(p)?.id)
+        assertTrue(dao.links(p).isEmpty())
+        dao.upsertLinks(listOf(EpgLinkEntity(id, panel.id, "x", true, other, "fill")))
+        r.xtreamGuide(p)
+        assertEquals(EpgLinkEntity(id, panel.id, "x", true), dao.links(p).single())
+        dao.upsertLinks(listOf(EpgLinkEntity.noGuide(id)))
+        r.xtreamGuide(p)
+        assertTrue(dao.links(p).single().isNoGuide)
+        val m = r.add(provider("m", "http://m/guide"))
+        assertTrue(r.xtreamGuide(m) == null)
+        assertEquals("http://m/guide", dao.sources(m).single().url)
+    }
+
     @Test fun pendingProvidersAreExcludedUntilSetupFinishes() = runTest {
         val r = repo()
         val ready = r.add(provider("a", "http://a/e.xml"))

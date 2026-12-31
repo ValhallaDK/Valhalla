@@ -34,6 +34,18 @@ class EpgMatcherTest {
 
     @After fun tearDown() { db.close() }
 
+    @Test fun exclusivePanelWinsEvenWhenOnlyCommunityGuidesWereEnabled() = runTest {
+        val other = source(0)
+        val panel = source(1)
+        xmltv(other, "same", "Example")
+        xmltv(panel, "same", "Example")
+        val id = channel("1", "Example", "same")
+        val matcher = EpgMatcher(db, exclusiveGuide = { db.epgDao().sources(it).single { row -> row.id == panel } })
+        matcher.rematch(p, listOf(GuideKind.OPEN_SOURCE))
+        assertEquals(panel, db.epgDao().link(id)?.sourceId)
+        assertNull(db.epgDao().link(id)?.fillSourceId)
+    }
+
     @Test fun liveKeysOnlyUsePublishedGenerationAndSelectedSources() = runTest {
         val a = source(0)
         val b = source(1)

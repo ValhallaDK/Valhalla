@@ -48,6 +48,7 @@ class EpgShareSources(
     private val db: AppDatabase,
     /** When set, these countries (ISO codes) decide which files are kept instead of the shown categories. */
     private val countries: (suspend () -> Set<String>)? = null,
+    private val allowProvider: suspend (Long) -> Boolean = { true },
     private val fetch: suspend (String) -> String,
 ) {
 
@@ -61,6 +62,7 @@ class EpgShareSources(
 
     /** Returns the number of selected epgshare01 files. A failed fetch throws and changes nothing. */
     suspend fun sync(providerId: Long, selected: Set<String>? = null): Int {
+        if (!allowProvider(providerId)) return 0
         val codes = selected ?: selectedCodes(providerId)
         // Nothing selected: do not even contact the index.
         val index = if (codes.isEmpty()) emptyMap() else parseEpgShareIndex(fetch(EPGSHARE_BASE))

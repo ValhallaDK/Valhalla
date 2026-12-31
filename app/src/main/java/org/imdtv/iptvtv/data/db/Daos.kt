@@ -580,6 +580,15 @@ interface EpgDao {
     fun observeSources(providerId: Long): Flow<List<EpgSourceEntity>>
     @Query("SELECT * FROM epg_source WHERE id = :id") suspend fun source(id: Long): EpgSourceEntity?
     @Query("DELETE FROM epg_source WHERE id = :id") suspend fun deleteSource(id: Long)
+    // Keep explicit “no guide” choices, whose XMLTV id is empty.
+    @Query("""DELETE FROM epg_link WHERE sourceId != :sourceId AND xmltvId != ''
+        AND channelId IN (SELECT id FROM channel WHERE providerId = :providerId)""")
+    suspend fun unlinkOtherGuides(providerId: Long, sourceId: Long)
+
+    @Query("""UPDATE epg_link SET fillSourceId = NULL, fillXmltvId = NULL WHERE fillSourceId IS NOT NULL
+        AND channelId IN (SELECT id FROM channel WHERE providerId = :providerId)""")
+    suspend fun clearSupplementalGuides(providerId: Long)
+
     @Query("DELETE FROM epg_link WHERE sourceId = :sourceId") suspend fun deleteLinksForSource(sourceId: Long)
     @Query("UPDATE epg_source SET name = :name WHERE id = :id") suspend fun renameSource(id: Long, name: String?)
     @Query("UPDATE epg_source SET offsetMinutes = :minutes WHERE providerId = :providerId") suspend fun setOffsetAll(providerId: Long, minutes: Int)
