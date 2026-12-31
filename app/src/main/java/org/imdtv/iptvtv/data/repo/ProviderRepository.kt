@@ -199,7 +199,6 @@ class ProviderRepository(
     }
 
     suspend fun addEpgSource(providerId: Long, url: String, name: String?) {
-        if (db.providerDao().get(providerId)?.type == org.imdtv.iptvtv.data.db.ProviderType.XTREAM) return
         val priority = (db.epgDao().sources(providerId).maxOfOrNull { it.priority } ?: -1) + 1
         db.epgDao().insertSource(EpgSourceEntity(providerId = providerId, url = url, priority = priority, name = name))
     }

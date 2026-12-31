@@ -140,7 +140,11 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
     fun setCatchUpOffset(providerId: Long, minutes: Int) { viewModelScope.launch { c.db.providerDao().setCatchUpOffset(providerId, minutes) } }
     fun setOffsetAll(providerId: Long, minutes: Int) { viewModelScope.launch { c.db.epgDao().setOffsetAll(providerId, minutes) } }
     fun addSource(providerId: Long, url: String) {
-        viewModelScope.launch { c.providerRepository.addEpgSource(providerId, url.trim(), null); EpgRefreshWorker.runNow(getApplication()) }
+        viewModelScope.launch {
+            if (c.db.providerDao().get(providerId)?.type == org.imdtv.iptvtv.data.db.ProviderType.XTREAM) return@launch
+            c.providerRepository.addEpgSource(providerId, url.trim(), null)
+            EpgRefreshWorker.runNow(getApplication())
+        }
     }
     fun removeSource(providerId: Long, id: Long) {
         viewModelScope.launch { c.providerRepository.removeEpgSource(id); c.epgMatcher.rematch(providerId) }
