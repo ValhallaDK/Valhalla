@@ -199,6 +199,41 @@ class XtreamSource(
         )
     }
 
+    /** A panel may ignore category_id and return the entire catalogue. In that case filter
+     * during decoding and reuse this response instead of downloading it once per category. */
+    private suspend fun <T, R : Any> selected(
+        ids: Set<String>, action: String, serializer: kotlinx.serialization.KSerializer<T>,
+        category: (T) -> String?, convert: (T, String) -> R?,
+    ): List<R> {
+        val result = ArrayList<R>()
+        for (id in ids) {
+            var ignored = false
+            val rows = mappedList(action, serializer, "category_id" to id) { row ->
+                val actual = category(row)?.takeIf { it.isNotBlank() } ?: id
+                if (actual != id) ignored = true
+                if (actual in ids) convert(row, actual) else null
+            }
+            result.addAll(rows)
+            if (ignored) break
+        }
+        return result
+    }
+
+    internal suspend fun selectedChannels(ids: Set<String>) =
+        selected(ids, "get_live_streams", XLiveStream.serializer(), { it.categoryId }) { row, id ->
+            row.toChannel(id)?.copy(categoryRemoteId = id)
+        }
+
+    internal suspend fun selectedMovies(ids: Set<String>) =
+        selected(ids, "get_vod_streams", XVodStream.serializer(), { it.categoryId }) { row, id ->
+            row.toMovie()?.copy(categoryRemoteId = id)
+        }
+
+    internal suspend fun selectedSeries(ids: Set<String>) =
+        selected(ids, "get_series", XSeries.serializer(), { it.categoryId }) { row, id ->
+            row.seriesId?.let { Series(it, id, row.name ?: it, row.cover, yearOf(row.releaseDate), row.rating, unixMs(row.lastModified)) }
+        }
+
     override suspend fun liveChannels(): List<Channel> {
         val all = mappedList("get_live_streams", XLiveStream.serializer()) { it.toChannel() }
         val extra = leftOut(all)

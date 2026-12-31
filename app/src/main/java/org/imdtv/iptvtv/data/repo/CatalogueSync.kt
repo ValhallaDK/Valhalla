@@ -80,7 +80,11 @@ class CatalogueSync(
             if (!loads(k)) { clear(providerId, k); cleared += k; onStage(SyncStage.Loaded(k, null)); return KindResult(0, 0, 0) }
             if (connected) onStage(SyncStage.Loading(k))
             val started = System.nanoTime()
-            val cats = categories()
+            val incoming = categories()
+            val cats = if (source is org.imdtv.iptvtv.data.source.XtreamSource &&
+                db.categoryDao().byRemoteIds(providerId, k).any { it.remoteId == UNCATEGORISED && it.hidden } &&
+                incoming.none { it.remoteId == UNCATEGORISED })
+                incoming + Category(UNCATEGORISED, "Uncategorised", k) else incoming
             if (!connected) { connected = true; onStage(SyncStage.Loading(k)) }
             return fetch(cats).also {
                 onStage(SyncStage.Loaded(k, it.items))
@@ -93,19 +97,46 @@ class CatalogueSync(
             onStage(SyncStage.Loading(k, done, total))
             onProgress("$what… ${n(done)}" + (total?.let { " of ${n(it)}" } ?: "") + (if (savedSoFar.isEmpty()) "" else " · $savedSoFar saved"))
         }
+        val xtream = source as? org.imdtv.iptvtv.data.source.XtreamSource
+        val phase = if (xtream != null) db.providerDao().get(providerId)?.setupPhase else null
+        // Null means a complete catalogue. An empty set means no item request at all.
+        suspend fun selection(k: Kind, cats: List<Category>): Set<String>? {
+            if (phase != org.imdtv.iptvtv.data.db.SETUP_IMPORT && phase != org.imdtv.iptvtv.data.db.SETUP_CONFIGURED) return null
+            val stored = db.categoryDao().byRemoteIds(providerId, k)
+            if (stored.isEmpty()) return null
+            val known = stored.associateBy { it.remoteId }
+            val real = cats.mapTo(linkedSetOf()) { it.remoteId }.apply { remove(UNCATEGORISED) }
+            if (real.isEmpty()) {
+                if (known.keys.any { it.isNotEmpty() }) throw java.io.IOException("Missing Xtream category list")
+                return if (stored.all { it.hidden }) emptySet() else null
+            }
+            val visibleCountries = stored.filterNot { it.hidden }.mapTo(HashSet()) { it.country }
+            val restricted = stored.any { it.hidden }
+            val chosen = cats.filter { cat ->
+                known[cat.remoteId]?.let { !it.hidden } ?: (phase == org.imdtv.iptvtv.data.db.SETUP_CONFIGURED &&
+                    (!restricted || detectCountry(cat.name) in visibleCountries))
+            }.mapTo(linkedSetOf()) { it.remoteId }.apply { remove(UNCATEGORISED) }
+            return if (chosen == real && known[UNCATEGORISED]?.hidden != true) null else chosen
+        }
+        fun skipped(cats: List<Category>, ids: Set<String>?) =
+            if (ids == null) emptySet() else cats.mapTo(HashSet()) { it.remoteId } - ids
         onProgress("Downloading channels…")
-        val live = kind(Kind.LIVE, source::liveCategories) { cats -> syncLive(providerId, cats, source.liveChannels()) { d, t -> step(Kind.LIVE, "Saving channels", d, t, "") } }
+        val live = kind(Kind.LIVE, source::liveCategories) { cats ->
+            val ids = selection(Kind.LIVE, cats)
+            syncLive(providerId, cats, ids?.let { xtream!!.selectedChannels(it) } ?: source.liveChannels(), skipped(cats, ids)) { d, t -> step(Kind.LIVE, "Saving channels", d, t, "") } }
         val liveSaved = if (live.items > 0) "${n(live.items)} channels" else ""
         onProgress("Downloading movies…" + if (liveSaved.isEmpty()) "" else " · $liveSaved saved")
         val vod = kind(Kind.MOVIE, source::vodCategories) { cats ->
             val lib = if (bulkIptv(source)) null else byLibrary(cats, { db.movieDao().byCategory(providerId) }, since, { it.remoteId }, { d, t -> step(Kind.MOVIE, "Downloading movies", d, t, liveSaved) }) { c, s, f -> source.moviesIn(c, s, f) }
-            syncMovies(providerId, cats, lib?.items ?: source.movies(), lib?.keep.orEmpty()) { d, t -> step(Kind.MOVIE, "Saving movies", d, t, liveSaved) }
+            val ids = selection(Kind.MOVIE, cats)
+            syncMovies(providerId, cats, ids?.let { xtream!!.selectedMovies(it) } ?: lib?.items ?: source.movies(), lib?.keep.orEmpty() + skipped(cats, ids), ids != null) { d, t -> step(Kind.MOVIE, "Saving movies", d, t, liveSaved) }
         }
         val vodSaved = listOf(liveSaved, if (vod.items > 0) "${n(vod.items)} movies" else "").filter { it.isNotEmpty() }.joinToString(", ")
         onProgress("Downloading series…" + if (vodSaved.isEmpty()) "" else " · $vodSaved saved")
         val ser = kind(Kind.SERIES, source::seriesCategories) { cats ->
             val lib = if (bulkIptv(source)) null else byLibrary(cats, { db.seriesDao().byCategory(providerId) }, since, { it.remoteId }, { d, t -> step(Kind.SERIES, "Downloading series", d, t, vodSaved) }) { c, s, f -> source.seriesIn(c, s, f) }
-            syncSeries(providerId, cats, lib?.items ?: source.series(), lib?.keep.orEmpty()) { d, t -> step(Kind.SERIES, "Saving series", d, t, vodSaved) }
+            val ids = selection(Kind.SERIES, cats)
+            syncSeries(providerId, cats, ids?.let { xtream!!.selectedSeries(it) } ?: lib?.items ?: source.series(), lib?.keep.orEmpty() + skipped(cats, ids), ids != null) { d, t -> step(Kind.SERIES, "Saving series", d, t, vodSaved) }
         }
         Kind.entries.forEach { if (it !in cleared && !loads(it)) clear(providerId, it) } // switched off mid-sync; cheap when already empty
         return SyncResult(
@@ -229,7 +260,7 @@ class CatalogueSync(
 
     // No transaction around a whole kind (46k channels, 185k movies): new rows go in chunks, rows the provider changed
     // get a provider-columns-only update, unchanged rows aren't written at all, so user writes never wait long.
-    private suspend fun syncLive(providerId: Long, cats: List<Category>, channels: List<org.imdtv.iptvtv.data.model.Channel>, saved: (Int, Int) -> Unit = { _, _ -> }): KindResult {
+    private suspend fun syncLive(providerId: Long, cats: List<Category>, channels: List<org.imdtv.iptvtv.data.model.Channel>, keepCats: Set<String> = emptySet(), saved: (Int, Int) -> Unit = { _, _ -> }): KindResult {
         val unique = channels.distinctBy { it.remoteId }
         val (allCats, resolve) = withUncategorised(cats, Kind.LIVE, unique.asSequence().map { it.categoryRemoteId })
         val c = db.withTransaction { syncCategories(providerId, Kind.LIVE, allCats) }
@@ -257,7 +288,8 @@ class CatalogueSync(
             saved(to, unique.size)
         }
         val keep = unique.mapTo(HashSet()) { it.remoteId }
-        existing.values.filter { it.remoteId !in keep }.map { it.row.id }.chunked(SQL_DELETE_CHUNK).forEach { ids ->
+        val keepIds = keepCats.mapNotNullTo(HashSet()) { c.idByRemote[it] }
+        existing.values.filter { it.remoteId !in keep && it.row.categoryId !in keepIds }.map { it.row.id }.chunked(SQL_DELETE_CHUNK).forEach { ids ->
             db.withTransaction { dao.unmergeFrom(ids); dao.deleteIds(ids); db.favouriteDao().deleteForItems(providerId, Kind.LIVE, ids) }
         }
         ChannelMerge.applyAuto(db, providerId, mergeOptions()) // new duplicates join, gone ones leave
@@ -265,7 +297,7 @@ class CatalogueSync(
     }
 
     /** [keepCats]: categories whose stored titles not in [movies] stay (only their changes were fetched). */
-    private suspend fun syncMovies(providerId: Long, cats: List<Category>, movies: List<org.imdtv.iptvtv.data.model.Movie>, keepCats: Set<String> = emptySet(),
+    private suspend fun syncMovies(providerId: Long, cats: List<Category>, movies: List<org.imdtv.iptvtv.data.model.Movie>, keepCats: Set<String> = emptySet(), scoped: Boolean = false,
                                    saved: (Int, Int) -> Unit = { _, _ -> }): KindResult {
         val unique = movies.distinctBy { it.remoteId }
         val (allCats, resolve) = withUncategorised(cats, Kind.MOVIE, unique.asSequence().map { it.categoryRemoteId })
@@ -305,10 +337,10 @@ class CatalogueSync(
                 db.progressDao().deleteForItems(providerId, Kind.MOVIE, ids)
             }
         }
-        return KindResult(c.idByRemote.size, unique.size + kept, c.newlyHidden)
+        return KindResult(c.idByRemote.size, unique.size + (if (scoped) 0 else kept), c.newlyHidden)
     }
 
-    private suspend fun syncSeries(providerId: Long, cats: List<Category>, series: List<org.imdtv.iptvtv.data.model.Series>, keepCats: Set<String> = emptySet(),
+    private suspend fun syncSeries(providerId: Long, cats: List<Category>, series: List<org.imdtv.iptvtv.data.model.Series>, keepCats: Set<String> = emptySet(), scoped: Boolean = false,
                                    saved: (Int, Int) -> Unit = { _, _ -> }): KindResult {
         val unique = series.distinctBy { it.remoteId }
         val (allCats, resolve) = withUncategorised(cats, Kind.SERIES, unique.asSequence().map { it.categoryRemoteId })
@@ -347,7 +379,7 @@ class CatalogueSync(
                 db.progressDao().deleteForItems(providerId, Kind.SERIES, ids) // series progress rows are keyed by the series id
             }
         }
-        return KindResult(c.idByRemote.size, unique.size + kept, c.newlyHidden)
+        return KindResult(c.idByRemote.size, unique.size + (if (scoped) 0 else kept), c.newlyHidden)
     }
 }
 

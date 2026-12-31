@@ -1,6 +1,7 @@
 package org.imdtv.iptvtv.data.source
 
 import kotlinx.coroutines.test.runTest
+import org.imdtv.iptvtv.data.db.insertTestProvider
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
@@ -46,6 +47,44 @@ class XtreamSourceTest {
             }
         }
         server.start()
+    }
+
+    @Test fun selectedCatalogueUsesOnlyChosenCategoryRequestsAndKeepsHiddenGroups() = runTest {
+        val db = org.imdtv.iptvtv.data.db.inMemoryDb()
+        try {
+            val p = db.insertTestProvider()
+            val sync = org.imdtv.iptvtv.data.repo.CatalogueSync(db)
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    val url = request.requestUrl!!
+                    val action = url.queryParameter("action") ?: return MockResponse().setBody(fixture(authFixture))
+                    if (action.endsWith("_categories")) return MockResponse().setBody(
+                        """[{"category_id":"1","category_name":"DK|Sport"},{"category_id":"2","category_name":"UK|Sport"}]""")
+                    val field = if (action == "get_series") "series_id" else "stream_id"
+                    return MockResponse().setBody("""[{"$field":11,"category_id":"1","name":"Chosen"},{"$field":22,"category_id":"2","name":"Hidden"}]""")
+                }
+            }
+            assertTrue(sync.discoverSetupCategories(p, source()) { true })
+            val draft = db.categoryDao().allKinds(p).map { it.copy(hidden = it.remoteId != "1") }
+            org.imdtv.iptvtv.data.repo.CategoryRepository(db).saveSetup(p, draft, org.imdtv.iptvtv.data.db.SETUP_IMPORT)
+            val stages = mutableListOf<org.imdtv.iptvtv.data.repo.SyncStage>()
+            val first = sync.sync(p, source(), onStage = { stages += it })
+            assertEquals(listOf(1, 1, 1), listOf(first.channels, first.movies, first.series))
+            assertTrue(stages.filterIsInstance<org.imdtv.iptvtv.data.repo.SyncStage.Loading>().all { it.total == null || it.total == 1 })
+            assertEquals("11", db.channelDao().byProvider(p).single().remoteId)
+            assertEquals("11", db.movieDao().byProvider(p).single().remoteId)
+            assertEquals("11", db.seriesDao().byProvider(p).single().remoteId)
+            assertEquals(3, db.categoryDao().allKinds(p).count { it.remoteId == "2" && it.hidden })
+            db.providerDao().setSetupPhase(p, org.imdtv.iptvtv.data.db.SETUP_CONFIGURED)
+            db.categoryDao().setHiddenForKind(p, org.imdtv.iptvtv.data.model.Kind.MOVIE, true)
+            val next = sync.sync(p, source())
+            assertEquals(0, next.movies)
+            assertEquals(1, db.movieDao().byProvider(p).size)
+            val requests = List(server.requestCount) { server.takeRequest().requestUrl!! }
+                .filter { it.queryParameter("action") in setOf("get_live_streams", "get_vod_streams", "get_series") }
+            assertEquals(5, requests.size)
+            assertTrue(requests.all { it.queryParameter("category_id") == "1" })
+        } finally { db.close() }
     }
 
     @After fun tearDown() = server.shutdown()
