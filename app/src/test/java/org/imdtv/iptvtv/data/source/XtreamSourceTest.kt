@@ -82,6 +82,7 @@ class XtreamSourceTest {
             assertEquals(1, db.movieDao().byProvider(p).size)
             val requests = List(server.requestCount) { server.takeRequest().requestUrl!! }
                 .filter { it.queryParameter("action") in setOf("get_live_streams", "get_vod_streams", "get_series") }
+            assertEquals(1, requests.count { it.queryParameter("action") == "get_vod_streams" })
             assertEquals(5, requests.size)
             assertTrue(requests.all { it.queryParameter("category_id") == "1" })
         } finally { db.close() }
@@ -104,6 +105,32 @@ class XtreamSourceTest {
         val rows = src.selectedMovies(linkedSetOf("7", "19"))
         assertEquals(listOf("7", "19"), requested.toList())
         assertEquals(listOf("7", "19"), rows.map { it.categoryRemoteId })
+    }
+
+    @Test fun noSelectedMoviesOnFirstImportSkipsFilmCatalogue() = runTest {
+        val db = org.imdtv.iptvtv.data.db.inMemoryDb()
+        try {
+            val p = db.insertTestProvider()
+            val sync = org.imdtv.iptvtv.data.repo.CatalogueSync(db)
+            val movies = org.imdtv.iptvtv.data.model.Kind.MOVIE
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    val action = request.requestUrl!!.queryParameter("action")
+                    return when (action) {
+                        null -> MockResponse().setBody(fixture(authFixture))
+                        "get_vod_categories" -> MockResponse().setBody("""[{"category_id":"9","category_name":"US|Movies"}]""")
+                        else -> MockResponse().setResponseCode(400)
+                    }
+                }
+            }
+            assertTrue(sync.discoverSetupCategories(p, source()) { it == movies })
+            val draft = db.categoryDao().allKinds(p).map { it.copy(hidden = true) }
+            org.imdtv.iptvtv.data.repo.CategoryRepository(db).saveSetup(p, draft, org.imdtv.iptvtv.data.db.SETUP_IMPORT)
+            assertEquals(0, sync.sync(p, source(), loads = { it == movies }).movies)
+            assertTrue(db.movieDao().byProvider(p).isEmpty())
+            assertTrue(List(server.requestCount) { server.takeRequest().requestUrl!!.queryParameter("action") }
+                .none { it == "get_vod_streams" })
+        } finally { db.close() }
     }
 
     @After fun tearDown() = server.shutdown()
